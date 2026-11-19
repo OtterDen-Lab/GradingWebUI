@@ -22,6 +22,8 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
+    "Markdown>=3.7,<4",
+    "bleach>=6.2,<7",
     "python-dotenv~=1.2.2",
     "PyYAML~=6.0.3",
     "requests>=2.32.4,<3",

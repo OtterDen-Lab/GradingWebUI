@@ -170,3 +170,22 @@ def test_upload_to_canvas_skips_feedback_when_requested(tmp_path):
   call = service.assignment.calls[0]
   assert call["comments"] == ""
   assert call["attachments"] == []
+
+
+def test_feedback_format_defaults_to_literal_text(monkeypatch):
+  monkeypatch.setattr(
+    "grading_web_ui.web_api.services.finalizer.SessionRepository.get_metadata",
+    lambda self, session_id: {})
+  assert "**Good**" in _service()._render_feedback("**Good**")
+  assert "<strong>" not in _service()._render_feedback("**Good**")
+
+
+def test_markdown_feedback_renders_and_sanitizes(monkeypatch):
+  monkeypatch.setattr(
+    "grading_web_ui.web_api.services.finalizer.SessionRepository.get_metadata",
+    lambda self, session_id: {"feedback_markdown": True})
+  rendered = _service()._render_feedback(
+    '**Good**\n\n[link](javascript:alert(1))<img src="x" onerror="alert(1)">')
+  assert "<strong>Good</strong>" in rendered
+  assert "javascript:" not in rendered
+  assert "onerror" not in rendered

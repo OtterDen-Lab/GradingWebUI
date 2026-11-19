@@ -1905,6 +1905,7 @@ function displayCurrentProblem() {
         // Already graded - show existing grade
         document.getElementById('score-input').value = currentProblem.score != null ? currentProblem.score : '';
         document.getElementById('feedback-input').value = currentProblem.response_specific_feedback || '';
+        loadFeedbackFormat();
 
         // Remove blank indicator
         const oldBlankIndicator = document.getElementById('blank-indicator');
@@ -1917,6 +1918,7 @@ function displayCurrentProblem() {
         // AI-graded suggestion should override heuristic blank flag
         document.getElementById('score-input').value = currentProblem.score != null ? currentProblem.score : '';
         document.getElementById('feedback-input').value = currentProblem.response_specific_feedback || '';
+        loadFeedbackFormat();
 
         // Remove blank indicator
         const oldBlankIndicator = document.getElementById('blank-indicator');

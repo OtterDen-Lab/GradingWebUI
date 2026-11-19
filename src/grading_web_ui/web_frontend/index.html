@@ -645,6 +645,7 @@
                             </label>
                             <label style="flex: 1; display: flex; flex-direction: column;">
                                 Feedback (optional):
+                                <label class="instructor-only"><input type="checkbox" id="feedback-markdown"> Render feedback as Markdown for this entire exam</label>
                                 <textarea id="feedback-input" rows="3" placeholder="Optional feedback for student" style="margin-top: 5px;"></textarea>
                             </label>
                         </div>
@@ -1281,6 +1282,7 @@
     <script src="/js/review.js"></script>
     <script src="/js/feedback_tags.js"></script>
     <script src="/js/default_feedback.js"></script>
+    <script src="/js/feedback_format.js"></script>
     <script src="/js/ai_grading_notes.js"></script>
 </body>
 </html>

@@ -2325,3 +2325,31 @@ async def rescan_qr_codes(
       "message":
       f"Re-scanned {total_problems_scanned} problems with progressive DPI. Found {total_qr_codes_found} QR codes and updated {problems_updated} problems."
     }
+
+
+@router.get("/{session_id}/feedback-format")
+async def get_feedback_format(
+  session_id: int,
+  current_user: dict = Depends(require_session_access())
+):
+  from grading_web_ui.web_api.repositories import SessionRepository
+  repo = SessionRepository()
+  if not repo.exists(session_id):
+    raise HTTPException(status_code=404, detail="Session not found")
+  return {"markdown": (repo.get_metadata(session_id) or {}).get("feedback_markdown", False)}
+
+
+@router.put("/{session_id}/feedback-format")
+async def set_feedback_format(
+  session_id: int,
+  markdown: bool,
+  current_user: dict = Depends(require_instructor)
+):
+  from grading_web_ui.web_api.repositories import SessionRepository
+  repo = SessionRepository()
+  if not repo.exists(session_id):
+    raise HTTPException(status_code=404, detail="Session not found")
+  metadata = repo.get_metadata(session_id) or {}
+  metadata["feedback_markdown"] = markdown
+  repo.update_metadata(session_id, metadata)
+  return {"markdown": markdown}

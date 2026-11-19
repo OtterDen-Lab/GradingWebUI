@@ -418,8 +418,7 @@ class FinalizationService:
       feedback_source = problem.get("feedback") or ""
       if explanation_source:
         feedback_source = self._strip_auto_generated_explanation(feedback_source)
-      feedback_html = self._render_text_or_html(feedback_source,
-                                                prefer_preformatted=True)
+      feedback_html = self._render_feedback(feedback_source)
 
       explanation_section = ""
       if explanation_html:
@@ -631,6 +630,22 @@ class FinalizationService:
     if kept_prefix and kept_suffix:
       return f"{kept_prefix}\n\n{kept_suffix}"
     return kept_prefix or kept_suffix
+
+  def _render_feedback(self, text: str) -> str:
+    enabled = (SessionRepository().get_metadata(self.session_id) or {}).get(
+      "feedback_markdown", False)
+    if not enabled:
+      return self._render_text_or_html(text, prefer_preformatted=True)
+    import markdown
+    import bleach
+    rendered = bleach.clean(
+      markdown.markdown(text, extensions=["extra", "sane_lists"]),
+      tags=set(bleach.sanitizer.ALLOWED_TAGS) | {
+        "p", "br", "pre", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
+        "table", "thead", "tbody", "tr", "th", "td", "img"},
+      attributes={"a": ["href", "title"], "img": ["src", "alt", "title"]},
+      strip=True)
+    return self._inline_local_images(rendered)
 
   def _render_text_or_html(self,
                            text: str,
