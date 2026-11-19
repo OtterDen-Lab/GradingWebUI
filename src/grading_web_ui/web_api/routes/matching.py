@@ -2,6 +2,7 @@
 Name matching endpoints for unmatched submissions.
 """
 from fastapi import APIRouter, HTTPException, Depends
+from starlette.concurrency import run_in_threadpool
 from typing import List
 import json
 from pathlib import Path
@@ -130,9 +131,19 @@ def _normalize_cached_students(raw_students) -> list[dict]:
 def _load_canvas_students_with_fallback(session_id: int,
                                         session,
                                         reveal_names: bool,
-                                        user_id: int) -> list[dict]:
+                                        user_id: int,
+                                        *, prefer_cache: bool = False) -> list[dict]:
   session_repo = SessionRepository()
   privacy_mode = "none" if reveal_names else "id_only"
+  if prefer_cache:
+    metadata = session_repo.get_metadata(session_id) or {}
+    cached_students = _normalize_cached_students(metadata.get("cached_canvas_students"))
+    if cached_students:
+      if reveal_names:
+        return cached_students
+      return [{**s, "name": f"Student {s['user_id']}"} for s in cached_students]
+
+  log.info("Loading Canvas matching roster for session %s", session_id)
 
   try:
     canvas_interface = _canvas_for_user(
@@ -175,6 +186,7 @@ def _load_canvas_students_with_fallback(session_id: int,
         "name": f"Student {s['user_id']}",
         "section": s.get("section")
       } for s in cached_students]
+    log.exception("Canvas matching roster unavailable for session %s; no cached roster", session_id)
     raise HTTPException(
       status_code=503,
       detail=(
@@ -289,7 +301,7 @@ async def get_submission_page_preview(
 
 
 @router.get("/{session_id}/students")
-async def get_all_students(
+def get_all_students(
   session_id: int,
   reveal_names: bool = True,
   current_user: dict = Depends(require_session_access())
@@ -352,12 +364,16 @@ async def match_submission(
   if not session:
     raise HTTPException(status_code=404, detail="Session not found")
 
-  # Get student list from Canvas, with cached fallback.
-  students = _load_canvas_students_with_fallback(
+  log.info("Confirming match for session %s submission %s", session_id, match.submission_id)
+
+  # Use the roster already loaded for review rather than calling Canvas per click.
+  students = await run_in_threadpool(
+    _load_canvas_students_with_fallback,
     session_id=session_id,
     session=session,
     reveal_names=reveal_names,
     user_id=current_user["user_id"],
+    prefer_cache=True,
   )
 
   student = next((s for s in students if s["user_id"] == match.canvas_user_id), None)
@@ -379,6 +395,8 @@ async def match_submission(
 
   # Update submission with new match
   submission_repo.update_match(match.submission_id, match.canvas_user_id, student["name"])
+
+  log.info("Saved match for session %s submission %s", session_id, match.submission_id)
 
   # Check if all submissions are now matched
   unmatched_count = submission_repo.count_unmatched(session_id)

@@ -2923,3 +2923,48 @@ def test_run_finalization_sets_error_status_and_releases_lock(client,
   assert "finalization failed" in (session.processing_message or "").lower()
   assert workflow_locks.is_active("finalize", session_id) is False
   assert any(event_type == "error" for _, event_type, _ in captured_events)
+
+
+@pytest.mark.parametrize("reveal_names", [True, False])
+def test_matching_confirmation_uses_saved_roster(client, monkeypatch, reveal_names):
+  """Confirm, retry, and correct matches without any Canvas requests."""
+  from grading_web_ui.web_api.routes import matching as matching_routes
+  from grading_web_ui.web_api.repositories import SubmissionRepository
+
+  session_id = create_test_session(client)
+  submission_id, _ = seed_submission_with_problem(session_id)
+  SessionRepository().update_metadata(session_id, {
+    "cached_canvas_students": [
+      {"user_id": 101, "name": "Student One"},
+      {"user_id": 102, "name": "Student Two"},
+    ]
+  })
+  def unexpected_canvas(*args, **kwargs):
+    pytest.fail("Confirmation must not contact Canvas when the roster is cached")
+  monkeypatch.setattr(matching_routes, "_canvas_for_user", unexpected_canvas)
+
+  url = f"/api/matching/{session_id}/match?reveal_names={str(reveal_names).lower()}"
+  for user_id in (101, 101, 102):
+    response = client.post(url, json={
+      "submission_id": submission_id, "canvas_user_id": user_id
+    })
+    assert response.status_code == 200
+    assert response.json()["remaining_unmatched"] == 0
+    assert response.json()["student_name"] == (
+      {101: "Student One", 102: "Student Two"}[user_id]
+      if reveal_names else f"Student {user_id}"
+    )
+
+  # A failed correction leaves the previously saved match intact.
+  response = client.post(url, json={
+    "submission_id": submission_id, "canvas_user_id": 999
+  })
+  assert response.status_code == 404
+  assert SubmissionRepository().get_by_id(submission_id).canvas_user_id == 102
+
+  other_id, _ = seed_submission_with_problem(session_id, document_id=2)
+  response = client.post(url, json={
+    "submission_id": other_id, "canvas_user_id": 102
+  })
+  assert response.status_code == 409
+  assert SubmissionRepository().get_by_id(submission_id).canvas_user_id == 102

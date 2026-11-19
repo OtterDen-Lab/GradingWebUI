@@ -733,20 +733,8 @@ async function confirmSubmissionMatch(submissionId) {
         const revealQuery = revealCanvasNames ? '?reveal_names=true' : '';
         select.disabled = true;
 
-        // Allow correcting an already-confirmed row in one action.  Moves to
-        // another still-confirmed row are intentionally caught by the
-        // duplicate selection warning above.
-        if (submission.is_matched && submission.canvas_user_id !== canvasUserId) {
-            const clearResponse = await fetch(`${API_BASE}/matching/${currentSession.id}/unmatch`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ submission_id: submissionId })
-            });
-            if (!clearResponse.ok) {
-                throw new Error(await getMatchingApiError(clearResponse, 'Failed to clear existing match'));
-            }
-        }
-
+        // Replace the match in a single write so failed corrections retain
+        // the previous match and can safely be retried.
         const response = await fetch(`${API_BASE}/matching/${currentSession.id}/match${revealQuery}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -781,7 +769,7 @@ async function confirmSubmissionMatch(submissionId) {
     } catch (error) {
         console.error('Failed to match submission:', error);
         select.disabled = false;
-        alert(error.message || 'Failed to confirm match');
+        setMatchingActionStatus(`${error.message || 'Failed to confirm match'}. Your selection is retained; click Confirm to retry. Earlier confirmed matches are saved.`, 'error');
     }
 }
 
