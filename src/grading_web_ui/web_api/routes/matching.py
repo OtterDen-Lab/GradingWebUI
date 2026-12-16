@@ -2,13 +2,13 @@
 Name matching endpoints for unmatched submissions.
 """
 from fastapi import APIRouter, HTTPException, Depends
-from starlette.concurrency import run_in_threadpool
 from typing import List
 import json
 from pathlib import Path
 import base64
 import fitz  # PyMuPDF
 import logging
+from time import perf_counter
 from lms_interface.canvas_interface import CanvasInterface
 
 from ..models import NameMatchRequest, NameUnmatchRequest
@@ -304,6 +304,7 @@ async def get_submission_page_preview(
 def get_all_students(
   session_id: int,
   reveal_names: bool = True,
+  use_cached_roster: bool = False,
   current_user: dict = Depends(require_session_access())
 ):
   """Get all Canvas students with match status (requires session access)."""
@@ -320,6 +321,7 @@ def get_all_students(
     session=session,
     reveal_names=reveal_names,
     user_id=current_user["user_id"],
+    prefer_cache=use_cached_roster,
   )
 
   # Get already matched user IDs
@@ -351,6 +353,7 @@ async def match_submission(
   current_user: dict = Depends(require_session_access())
 ):
   """Manually match a submission to a Canvas student (requires session access)"""
+  started = perf_counter()
   session_repo = SessionRepository()
   submission_repo = SubmissionRepository()
 
@@ -366,15 +369,18 @@ async def match_submission(
 
   log.info("Confirming match for session %s submission %s", session_id, match.submission_id)
 
-  # Use the roster already loaded for review rather than calling Canvas per click.
-  students = await run_in_threadpool(
-    _load_canvas_students_with_fallback,
-    session_id=session_id,
-    session=session,
-    reveal_names=reveal_names,
-    user_id=current_user["user_id"],
-    prefer_cache=True,
-  )
+  # Confirmation must never wait on Canvas. The roster is loaded by /students
+  # before review; if it is missing, let the user reload it explicitly.
+  metadata = session_repo.get_metadata(session_id) or {}
+  students = _normalize_cached_students(metadata.get("cached_canvas_students"))
+  if not students:
+    log.warning("Matching roster missing for session %s", session_id)
+    raise HTTPException(
+      status_code=409,
+      detail="The saved matching roster is unavailable. Refresh the matching list to reload it, then retry. Previously saved matches are retained."
+    )
+  if not reveal_names:
+    students = [{**s, "name": f"Student {s['user_id']}"} for s in students]
 
   student = next((s for s in students if s["user_id"] == match.canvas_user_id), None)
   if not student:
@@ -396,10 +402,11 @@ async def match_submission(
   # Update submission with new match
   submission_repo.update_match(match.submission_id, match.canvas_user_id, student["name"])
 
-  log.info("Saved match for session %s submission %s", session_id, match.submission_id)
-
   # Check if all submissions are now matched
   unmatched_count = submission_repo.count_unmatched(session_id)
+
+  log.info("Saved match for session %s submission %s duration_ms=%.2f",
+           session_id, match.submission_id, (perf_counter() - started) * 1000)
 
   # DON'T auto-update status to 'ready' - wait for user to click "Confirm All Matches"
   # This allows the user to review all matches before proceeding

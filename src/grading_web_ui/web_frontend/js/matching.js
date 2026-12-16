@@ -20,7 +20,7 @@ async function getMatchingApiError(response, fallbackMessage) {
     } catch {
         // Ignore parse errors and fall back to generic text.
     }
-    return fallbackMessage;
+    return `${fallbackMessage} (HTTP ${response.status})`;
 }
 
 function setMatchingActionStatus(message = '', type = 'info') {
@@ -77,7 +77,7 @@ function getVisibleMatchingStudents(submission) {
 }
 
 // Load name matching interface
-async function loadNameMatching() {
+async function loadNameMatching({ useCachedRoster = false } = {}) {
     if (!currentSession) return;
 
     try {
@@ -95,7 +95,7 @@ async function loadNameMatching() {
         allSubmissions = submissionsData.submissions;
 
         // Fetch all students (unmatched first)
-        const revealQuery = revealCanvasNames ? '?reveal_names=true' : '';
+        const revealQuery = `?reveal_names=${revealCanvasNames}&use_cached_roster=${useCachedRoster}`;
         const studentsResp = await fetch(`${API_BASE}/matching/${currentSession.id}/students${revealQuery}`);
         if (!studentsResp.ok) {
             throw new Error(await getMatchingApiError(studentsResp, 'Failed to load Canvas roster'));
@@ -635,9 +635,9 @@ async function confirmAllMatches() {
             setMatchingActionStatus(`Saved ${successCount} match(es).`, 'success');
         }
 
-        // Reload data to reflect changes
+        // Reload saved matches without contacting Canvas again.
         setMatchingActionStatus('Refreshing match status...', 'info');
-        await loadNameMatching();
+        await loadNameMatching({ useCachedRoster: true });
 
         // Check if all submissions are matched, then move to alignment
         const unmatchedCount = allSubmissions.filter(s => !s.is_matched).length;
@@ -671,6 +671,7 @@ async function confirmAllMatches() {
 // confirmed rows are moved to the bottom of the review queue.
 async function confirmSubmissionMatch(submissionId) {
     const select = document.getElementById(`select-${submissionId}`);
+    if (!select || select.disabled) return;
     const canvasUserId = parseInt(select.value, 10);
     const submission = allSubmissions.find((item) => item.id === submissionId);
 
@@ -732,6 +733,8 @@ async function confirmSubmissionMatch(submissionId) {
     try {
         const revealQuery = revealCanvasNames ? '?reveal_names=true' : '';
         select.disabled = true;
+
+        setMatchingActionStatus(`Saving Exam #${submission.document_id + 1}...`, 'info');
 
         // Replace the match in a single write so failed corrections retain
         // the previous match and can safely be retried.

@@ -1297,9 +1297,31 @@ async function loadAssignments(courseId, useProd = false) {
     }
 }
 
+// Proxies can return empty or HTML errors. Preserve the HTTP status instead
+// of masking the original failure with a JSON parsing exception.
+async function readCreatedSession(response) {
+  const context = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error(`Session creation returned an empty or invalid response (${context}). Check the session list before retrying; the session may already have been created.`);
+  }
+  if (!response.ok) {
+    const detail = typeof data?.detail === 'string' ? data.detail : 'The server rejected the request';
+    throw new Error(`Failed to create session (${context}): ${detail}`);
+  }
+  if (!Number.isSafeInteger(data?.id) || data.id <= 0) {
+    throw new Error(`Session creation returned incomplete data (${context}). Check the session list before retrying; the session may already have been created.`);
+  }
+  return data;
+}
+
 // Create new session
 async function createNewSession(e) {
   e.preventDefault();
+  const form = e.currentTarget;
+  if (form?.dataset.submitting === 'true') return;
 
   const courseSelect = document.getElementById('course-select');
   const assignmentSelect = document.getElementById('assignment-select');
@@ -1336,6 +1358,9 @@ async function createNewSession(e) {
   const qrScanSettings = getSessionQrScanSettings();
   const llmBlankDetectionEnabled = document.getElementById('session-llm-blank-detection-enabled')?.checked !== false;
 
+  const submitButton = form?.querySelector('button[type="submit"]');
+  if (form) form.dataset.submitting = 'true';
+  if (submitButton) submitButton.disabled = true;
   try {
     const response = await fetch(`${API_BASE}/sessions`, {
       method: 'POST',
@@ -1356,12 +1381,7 @@ async function createNewSession(e) {
       })
     });
 
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || 'Failed to create session');
-    }
-
-    currentSession = await response.json();
+    currentSession = await readCreatedSession(response);
 
     closeNewSessionModal();
 
@@ -1370,6 +1390,9 @@ async function createNewSession(e) {
   } catch (error) {
     console.error('Failed to create session:', error);
     alert(error.message || 'Failed to create session');
+  } finally {
+    if (form) delete form.dataset.submitting;
+    if (submitButton) submitButton.disabled = false;
   }
 }
 

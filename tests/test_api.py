@@ -2968,3 +2968,33 @@ def test_matching_confirmation_uses_saved_roster(client, monkeypatch, reveal_nam
   })
   assert response.status_code == 409
   assert SubmissionRepository().get_by_id(submission_id).canvas_user_id == 102
+
+
+def test_matching_missing_roster_never_contacts_canvas(client, monkeypatch):
+  from grading_web_ui.web_api.routes import matching as matching_routes
+
+  session_id = create_test_session(client)
+  submission_id, _ = seed_submission_with_problem(session_id)
+  def unexpected_canvas(*args, **kwargs):
+    pytest.fail("Confirmation must never fetch Canvas, even without a cached roster")
+  monkeypatch.setattr(matching_routes, "_canvas_for_user", unexpected_canvas)
+  response = client.post(f"/api/matching/{session_id}/match", json={
+    "submission_id": submission_id, "canvas_user_id": 101
+  })
+  assert response.status_code == 409
+  assert "Refresh the matching list" in response.json()["detail"]
+
+
+def test_matching_roster_can_be_reused_after_confirmation(client, monkeypatch):
+  from grading_web_ui.web_api.routes import matching as matching_routes
+
+  session_id = create_test_session(client)
+  SessionRepository().update_metadata(session_id, {
+    "cached_canvas_students": [{"user_id": 101, "name": "Student One"}]
+  })
+  def unexpected_canvas(*args, **kwargs):
+    pytest.fail("Post-confirmation refresh must reuse the saved roster")
+  monkeypatch.setattr(matching_routes, "_canvas_for_user", unexpected_canvas)
+  response = client.get(f"/api/matching/{session_id}/students?use_cached_roster=true")
+  assert response.status_code == 200
+  assert response.json()["students"][0]["user_id"] == 101
