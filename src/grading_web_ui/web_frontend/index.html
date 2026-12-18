@@ -756,6 +756,14 @@
                 <h2>Grading Statistics</h2>
                 <div id="stats-container"></div>
 
+                <div class="instructor-only" style="margin-top: 20px; padding: 20px; background: white; border-radius: 8px; border: 1px solid var(--gray-200);">
+                    <h3 style="margin-top: 0;">Feedback Format</h3>
+                    <label><input type="checkbox" id="feedback-markdown" disabled> Render written feedback as Markdown for all submissions in this exam</label>
+                    <p style="color: var(--gray-700);">Applies when generating student feedback, including the feedback example and Canvas upload. Turn off to preserve literal text.</p>
+                    <p id="feedback-format-status" role="status" aria-live="polite"></p>
+                    <button id="feedback-format-retry" type="button" class="btn btn-secondary" hidden>Retry loading feedback format</button>
+                </div>
+
                 <!-- TA Assignment Section (Instructor Only) -->
                 <div id="ta-assignment-container" class="instructor-only" style="display: none; margin-top: 20px; padding: 20px; background: white; border-radius: 8px; border: 1px solid var(--gray-200);">
                     <h3 style="margin-top: 0;">TA Assignments</h3>
@@ -1276,6 +1284,7 @@
     <script src="/js/canvas_settings.js"></script>
     <script src="/js/session_assignments.js"></script>
     <script src="/js/matching.js"></script>
+    <script src="/js/feedback_format.js"></script>
     <script src="/js/grading.js"></script>
     <script src="/js/rubric-table.js"></script>
     <script src="/js/review.js"></script>

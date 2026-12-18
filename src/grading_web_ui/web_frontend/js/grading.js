@@ -3635,6 +3635,7 @@ async function refreshStatsSectionsFromCanvas() {
 
 // Load statistics
 async function loadStatistics(sectionFilter) {
+    void loadFeedbackFormat();
     try {
         const sessionId = Number(currentSession.id);
         if (statsLoadedSessionId !== sessionId) {
