@@ -432,7 +432,9 @@ class FinalizationService:
 
       problem_sections.append(
         "<details class=\"problem\">"
-        f"<summary>Problem {problem['problem_number']} - Score {score_display}</summary>"
+        f"<summary>Problem {problem['problem_number']} - Score {score_display}"
+        "<span class=\"expand-hint\">Click or tap to expand</span>"
+        "<span class=\"collapse-hint\">Click or tap to collapse</span></summary>"
         "<div class=\"problem-body\">"
         f"{image_html}"
         f"{question_section}"
@@ -520,6 +522,28 @@ class FinalizationService:
     .problem summary::-webkit-details-marker {{
       display: none;
     }}
+    .expand-hint, .collapse-hint {{
+      display: block;
+      margin-top: 4px;
+      font-size: 13px;
+      font-weight: normal;
+      color: var(--muted);
+    }}
+    .collapse-hint, .problem[open] .expand-hint {{
+      display: none;
+    }}
+    .problem[open] .collapse-hint {{
+      display: block;
+    }}
+    .feedback-help {{
+      line-height: 1.5;
+      color: var(--muted);
+    }}
+    footer {{
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }}
     .problem-body {{
       padding: 16px;
     }}
@@ -595,8 +619,12 @@ class FinalizationService:
   <header>
     <h1>{html.escape(quiz_name)}</h1>
     <div class="summary">Total Score: {html.escape(score_summary)}</div>
+    <p class="feedback-help">Please review your scores and feedback below. Click or tap each problem heading to expand it and see the available feedback and explanations. Click or tap the heading again to collapse it.</p>
   </header>
   {"".join(problem_sections)}
+  <footer class="feedback-help">
+    <p>Please contact your instructor if you have any questions about your scores or feedback. Include the problem number and describe what you would like clarified.</p>
+  </footer>
 </body>
 </html>
 """
