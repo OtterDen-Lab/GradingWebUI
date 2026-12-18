@@ -1257,6 +1257,12 @@ header h1 {
     max-height: 80vh;
 }
 
+/* Generated explanations can include large intrinsic or inline image sizes. */
+#explanation-dialog-content img {
+    max-width: min(100%, 800px) !important;
+    height: auto !important;
+}
+
 .answer-header {
     background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
     color: white;

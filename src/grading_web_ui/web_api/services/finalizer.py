@@ -546,6 +546,10 @@ class FinalizationService:
       background: #fef9c3;
       border-color: #facc15;
     }}
+    .problem-question img, .problem-feedback img, .problem-explanation img {{
+      max-width: min(100%, 800px) !important;
+      height: auto !important;
+    }}
     .auto-badge {{
       display: inline-block;
       padding: 2px 8px;
