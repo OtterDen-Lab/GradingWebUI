@@ -832,12 +832,31 @@ async def get_session_stats(
         pct_blank=pct_blank,
         num_blank=num_blank,
         num_blank_ungraded=num_blank_ungraded,
+        num_ai_blank=counts["ai_blank"],
+        num_ai_analyzed=counts["ai_analyzed"],
+        num_ai_blank_remaining=counts["ungraded_ai_blank"],
+        num_ai_analyzed_remaining=counts["ungraded_ai_analyzed"],
+        pct_ai_blank=(counts["ai_blank"] / num_total * 100
+                      if counts["ai_analyzed"] and num_total else None),
+        pct_ai_blank_remaining=(counts["ungraded_ai_blank"] / (num_total - num_graded) * 100
+                                if counts["ungraded_ai_analyzed"] and num_total > num_graded else None),
         num_graded=num_graded,
         num_total=num_total,
         max_points=max_points,
       ))
 
+  ai_blank = sum(ps.num_ai_blank for ps in problem_stats)
+  ai_analyzed = sum(ps.num_ai_analyzed for ps in problem_stats)
+  ai_blank_remaining = sum(ps.num_ai_blank_remaining for ps in problem_stats)
+  ai_analyzed_remaining = sum(ps.num_ai_analyzed_remaining for ps in problem_stats)
   return SessionStatsResponse(
+    num_ai_blank=ai_blank,
+    num_ai_analyzed=ai_analyzed,
+    num_ai_blank_remaining=ai_blank_remaining,
+    num_ai_analyzed_remaining=ai_analyzed_remaining,
+    pct_ai_blank=ai_blank / total_problems * 100 if ai_analyzed else None,
+    pct_ai_blank_remaining=(ai_blank_remaining / problems_remaining * 100
+                            if ai_analyzed_remaining and problems_remaining else None),
     session_id=session_id,
     total_submissions=total_submissions,
     total_problems=total_problems,

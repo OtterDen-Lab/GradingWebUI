@@ -878,6 +878,9 @@ class ProblemRepository(BaseRepository[Problem]):
           SUM(CASE WHEN graded = 0 AND is_blank = 1 THEN 1 ELSE 0 END) as ungraded_blank,
           SUM(CASE WHEN graded = 0 AND is_blank = 1 THEN 1 ELSE 0 END) as ungraded_heuristic_blank,
           SUM(CASE WHEN graded = 0 AND transcription_is_blank = 1 THEN 1 ELSE 0 END) as ungraded_ai_blank,
+          SUM(CASE WHEN transcription_is_blank = 1 THEN 1 ELSE 0 END) as ai_blank,
+          SUM(CASE WHEN transcription_is_blank IS NOT NULL THEN 1 ELSE 0 END) as ai_analyzed,
+          SUM(CASE WHEN graded = 0 AND transcription_is_blank IS NOT NULL THEN 1 ELSE 0 END) as ungraded_ai_analyzed,
           SUM(CASE WHEN graded = 0 AND is_blank = 0 THEN 1 ELSE 0 END) as ungraded_nonblank
         FROM problems p
         JOIN submissions s ON s.id = p.submission_id
@@ -891,6 +894,9 @@ class ProblemRepository(BaseRepository[Problem]):
         "ungraded_blank": row["ungraded_blank"] or 0,
         "ungraded_heuristic_blank": row["ungraded_heuristic_blank"] or 0,
         "ungraded_ai_blank": row["ungraded_ai_blank"] or 0,
+        "ai_blank": row["ai_blank"] or 0,
+        "ai_analyzed": row["ai_analyzed"] or 0,
+        "ungraded_ai_analyzed": row["ungraded_ai_analyzed"] or 0,
         "ungraded_nonblank": row["ungraded_nonblank"] or 0
       }
 

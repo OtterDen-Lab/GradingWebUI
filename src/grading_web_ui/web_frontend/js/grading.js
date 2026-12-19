@@ -3634,6 +3634,19 @@ async function refreshStatsSectionsFromCanvas() {
 }
 
 // Load statistics
+function renderAiBlankEstimate(stats) {
+    const remaining = Math.max(0, stats.num_total - stats.num_graded);
+    const overall = stats.num_ai_analyzed && stats.pct_ai_blank != null
+        ? `${stats.pct_ai_blank.toFixed(1)}%` : 'N/A';
+    const ungraded = remaining && stats.num_ai_analyzed_remaining && stats.pct_ai_blank_remaining != null
+        ? `${stats.pct_ai_blank_remaining.toFixed(1)}%` : 'N/A';
+    const unknown = Math.max(0, stats.num_total - (stats.num_ai_analyzed || 0));
+    const unknownRemaining = Math.max(0, remaining - (stats.num_ai_analyzed_remaining || 0));
+    const detail = `AI blank percentage overall (percentage among ungraded responses). ${unknown} responses overall and ${unknownRemaining} ungraded responses still without AI analysis.` +
+        (remaining ? '' : ' No responses left to grade.');
+    return `<span title="${detail}"><strong>${overall}</strong> (${ungraded})</span>`;
+}
+
 async function loadStatistics(sectionFilter) {
     void loadFeedbackFormat();
     try {
@@ -3823,6 +3836,11 @@ async function loadStatistics(sectionFilter) {
                         <div class="progress-bar-fill" style="width: ${stats.progress_percentage}%"></div>
                     </div>
                 </div>
+                <div class="stat-card" title="Based on saved AI blank detection for ungraded responses. ${Math.max(0, stats.problems_remaining - (stats.num_ai_analyzed_remaining || 0))} responses still without AI analysis.">
+                    <h3>Estimated blanks remaining</h3>
+                    <div class="value">${stats.pct_ai_blank_remaining == null ? 'N/A' : stats.pct_ai_blank_remaining.toFixed(1) + '%'}</div>
+                    <div style="font-size: 14px; margin-top: 5px;">${stats.num_ai_blank_remaining || 0}/${stats.problems_remaining}</div>
+                </div>
             </div>
         `;
 
@@ -3920,6 +3938,9 @@ async function loadStatistics(sectionFilter) {
                             <div style="color: var(--gray-700); font-size: 13px; font-weight: 500;">
                                 Graded: ${ps.num_graded} / ${ps.num_total} (${problemProgress.toFixed(0)}%)
                             </div>
+                        </div>
+                        <div style="margin-top: 6px; font-size: 13px; text-align: center;">
+                            AI Blank: ${renderAiBlankEstimate(ps)}
                         </div>
                     </div>
                 `;

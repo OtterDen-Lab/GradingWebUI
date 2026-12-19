@@ -236,6 +236,12 @@ class ProblemStatsResponse(BaseModel):
   pct_blank: Optional[float]  # Percentage of submissions marked as blank
   num_blank: int = 0  # Number of graded submissions marked as blank
   num_blank_ungraded: int = 0  # Number of ungraded submissions marked as blank
+  num_ai_blank: int = 0
+  num_ai_analyzed: int = 0
+  num_ai_blank_remaining: int = 0
+  num_ai_analyzed_remaining: int = 0
+  pct_ai_blank: Optional[float] = None
+  pct_ai_blank_remaining: Optional[float] = None
   num_graded: int
   num_total: int
   max_points: Optional[float]
@@ -252,6 +258,12 @@ class SessionStatsResponse(BaseModel):
   problems_remaining: int
   progress_percentage: float
   problem_stats: List[ProblemStatsResponse]
+  num_ai_blank: int = 0
+  num_ai_analyzed: int = 0
+  num_ai_blank_remaining: int = 0
+  num_ai_analyzed_remaining: int = 0
+  pct_ai_blank: Optional[float] = None
+  pct_ai_blank_remaining: Optional[float] = None
 
   model_config = ConfigDict(from_attributes=True)
 
