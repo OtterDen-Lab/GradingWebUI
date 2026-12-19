@@ -5,9 +5,12 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading.js'), 'utf8');
 const context = vm.createContext({});
 vm.runInContext(source.slice(source.indexOf('function renderAiBlankEstimate('), source.indexOf('async function loadStatistics(')), context);
-assert.match(context.renderAiBlankEstimate({ problems_remaining: 0 }, true), /N\/A/);
-assert.match(context.renderAiBlankEstimate({ num_total: 10, num_ai_analyzed: 0 }), /N\/A/);
-assert.match(context.renderAiBlankEstimate({ num_total: 10, num_ai_blank: 2, num_ai_analyzed: 8, pct_ai_blank: 20 }), /2 responses still without.*20\.0%.*2\/10/s);
-assert.doesNotMatch(context.renderAiBlankEstimate({ num_total: 10, num_ai_blank: 0, num_ai_analyzed: 10, pct_ai_blank: 0 }), /Not available|without AI/);
-assert.match(context.renderAiBlankEstimate({ problems_remaining: 4, num_ai_blank_remaining: 2, num_ai_analyzed_remaining: 4, pct_ai_blank_remaining: 50 }, true), /50\.0%.*2\/4/);
+const base = { num_total: 10, num_graded: 6, num_ai_analyzed: 10, pct_ai_blank: 20,
+    num_ai_analyzed_remaining: 4, pct_ai_blank_remaining: 50 };
+assert.match(context.renderAiBlankEstimate(base), /<strong>20\.0%<\/strong> \(50\.0%\)/);
+assert.match(context.renderAiBlankEstimate({ ...base, num_graded: 10 }), /No responses left.*<strong>20\.0%<\/strong> \(N\/A\)/);
+assert.match(context.renderAiBlankEstimate({ ...base, num_ai_analyzed: 0, pct_ai_blank: null,
+    num_ai_analyzed_remaining: 0, pct_ai_blank_remaining: null }), /<strong>N\/A<\/strong> \(N\/A\)/);
+assert.match(context.renderAiBlankEstimate({ ...base, pct_ai_blank: 0, pct_ai_blank_remaining: 0 }), /<strong>0\.0%<\/strong> \(0\.0%\)/);
+assert.match(context.renderAiBlankEstimate({ ...base, num_ai_analyzed: 8, num_ai_analyzed_remaining: 3 }), /2 responses overall and 1 ungraded responses still without AI analysis/);
 console.log('Blank estimate display tests passed');

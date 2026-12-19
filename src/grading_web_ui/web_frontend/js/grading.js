@@ -3634,16 +3634,17 @@ async function refreshStatsSectionsFromCanvas() {
 }
 
 // Load statistics
-function renderAiBlankEstimate(stats, remainingOnly = false) {
-    const total = remainingOnly ? stats.problems_remaining : stats.num_total;
-    const blanks = remainingOnly ? stats.num_ai_blank_remaining : stats.num_ai_blank;
-    const analyzed = remainingOnly ? stats.num_ai_analyzed_remaining : stats.num_ai_analyzed;
-    const pct = remainingOnly ? stats.pct_ai_blank_remaining : stats.pct_ai_blank;
-    if (!total) return '<span title="No responses to count">N/A</span>';
-    if (!analyzed || pct == null) return '<span title="AI blank analysis is not available">N/A</span>';
-    const unknown = Math.max(0, total - analyzed);
-    const detail = unknown ? `${unknown} responses still without AI analysis; estimate may increase.` : 'Based on saved AI blank detection.';
-    return `<span title="${detail}"><strong>${pct.toFixed(1)}%</strong> (${blanks}/${total})</span>`;
+function renderAiBlankEstimate(stats) {
+    const remaining = Math.max(0, stats.num_total - stats.num_graded);
+    const overall = stats.num_ai_analyzed && stats.pct_ai_blank != null
+        ? `${stats.pct_ai_blank.toFixed(1)}%` : 'N/A';
+    const ungraded = remaining && stats.num_ai_analyzed_remaining && stats.pct_ai_blank_remaining != null
+        ? `${stats.pct_ai_blank_remaining.toFixed(1)}%` : 'N/A';
+    const unknown = Math.max(0, stats.num_total - (stats.num_ai_analyzed || 0));
+    const unknownRemaining = Math.max(0, remaining - (stats.num_ai_analyzed_remaining || 0));
+    const detail = `AI blank percentage overall (percentage among ungraded responses). ${unknown} responses overall and ${unknownRemaining} ungraded responses still without AI analysis.` +
+        (remaining ? '' : ' No responses left to grade.');
+    return `<span title="${detail}"><strong>${overall}</strong> (${ungraded})</span>`;
 }
 
 async function loadStatistics(sectionFilter) {
@@ -3933,13 +3934,13 @@ async function loadStatistics(sectionFilter) {
                             </div>
                         </div>
 
-                        <div style="padding-top: 8px; margin-bottom: 12px; border-top: 1px solid var(--gray-200); font-size: 13px;">
-                            <div>AI blanks: ${renderAiBlankEstimate(ps)}</div>
-                        </div>
                         <div style="padding-top: 8px; border-top: 1px solid var(--gray-200); text-align: center;">
                             <div style="color: var(--gray-700); font-size: 13px; font-weight: 500;">
                                 Graded: ${ps.num_graded} / ${ps.num_total} (${problemProgress.toFixed(0)}%)
                             </div>
+                        </div>
+                        <div style="margin-top: 6px; font-size: 13px; text-align: center;">
+                            AI Blank: ${renderAiBlankEstimate(ps)}
                         </div>
                     </div>
                 `;
