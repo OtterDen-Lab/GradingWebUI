@@ -3639,11 +3639,11 @@ function renderAiBlankEstimate(stats, remainingOnly = false) {
     const blanks = remainingOnly ? stats.num_ai_blank_remaining : stats.num_ai_blank;
     const analyzed = remainingOnly ? stats.num_ai_analyzed_remaining : stats.num_ai_analyzed;
     const pct = remainingOnly ? stats.pct_ai_blank_remaining : stats.pct_ai_blank;
-    if (!total) return remainingOnly ? 'No responses left to grade' : 'No responses';
-    if (!analyzed || pct == null) return `Not available — ${total} response(s) without AI analysis`;
+    if (!total) return '<span title="No responses to count">N/A</span>';
+    if (!analyzed || pct == null) return '<span title="AI blank analysis is not available">N/A</span>';
     const unknown = Math.max(0, total - analyzed);
-    return `<strong>${pct.toFixed(1)}%</strong> (${blanks} / ${total} responses flagged blank)` +
-        (unknown ? `<br><small>${unknown} still without AI analysis; estimate may increase.</small>` : '');
+    const detail = unknown ? `${unknown} responses still without AI analysis; estimate may increase.` : 'Based on saved AI blank detection.';
+    return `<span title="${detail}"><strong>${pct.toFixed(1)}%</strong> (${blanks}/${total})</span>`;
 }
 
 async function loadStatistics(sectionFilter) {
@@ -3819,11 +3819,6 @@ async function loadStatistics(sectionFilter) {
 
         container.innerHTML = sectionFilterHtml + examStatsHtml + `
             <h3>Grading Progress</h3>
-            <div class="stat-card" style="margin-bottom: 16px;">
-                <h3>Estimated blanks among remaining responses</h3>
-                <div>${renderAiBlankEstimate(stats, true)}</div>
-                <p style="color: var(--gray-600); font-size: 13px;">Based on saved AI blank detection for ungraded responses. These responses still need review; they have not been automatically graded.</p>
-            </div>
             <div class="overall-stats">
                 <div class="stat-card">
                     <h3>Total Submissions</h3>
@@ -3839,6 +3834,11 @@ async function loadStatistics(sectionFilter) {
                     <div class="progress-bar-container">
                         <div class="progress-bar-fill" style="width: ${stats.progress_percentage}%"></div>
                     </div>
+                </div>
+                <div class="stat-card" title="Based on saved AI blank detection for ungraded responses. ${Math.max(0, stats.problems_remaining - (stats.num_ai_analyzed_remaining || 0))} responses still without AI analysis.">
+                    <h3>Estimated blanks remaining</h3>
+                    <div class="value">${stats.pct_ai_blank_remaining == null ? 'N/A' : stats.pct_ai_blank_remaining.toFixed(1) + '%'}</div>
+                    <div style="font-size: 14px; margin-top: 5px;">${stats.num_ai_blank_remaining || 0}/${stats.problems_remaining}</div>
                 </div>
             </div>
         `;
@@ -3934,8 +3934,7 @@ async function loadStatistics(sectionFilter) {
                         </div>
 
                         <div style="padding-top: 8px; margin-bottom: 12px; border-top: 1px solid var(--gray-200); font-size: 13px;">
-                            <div>AI-estimated blanks: ${renderAiBlankEstimate(ps)}</div>
-                            <div style="margin-top: 6px;">Among remaining: ${renderAiBlankEstimate({ ...ps, problems_remaining: ps.num_total - ps.num_graded }, true)}</div>
+                            <div>AI blanks: ${renderAiBlankEstimate(ps)}</div>
                         </div>
                         <div style="padding-top: 8px; border-top: 1px solid var(--gray-200); text-align: center;">
                             <div style="color: var(--gray-700); font-size: 13px; font-weight: 500;">
