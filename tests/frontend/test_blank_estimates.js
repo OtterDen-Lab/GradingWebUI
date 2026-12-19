@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading.js'), 'utf8');
+const context = vm.createContext({});
+vm.runInContext(source.slice(source.indexOf('function renderAiBlankEstimate('), source.indexOf('async function loadStatistics(')), context);
+assert.match(context.renderAiBlankEstimate({ problems_remaining: 0 }, true), /No responses left/);
+assert.match(context.renderAiBlankEstimate({ num_total: 10, num_ai_analyzed: 0 }), /Not available/);
+assert.match(context.renderAiBlankEstimate({ num_total: 10, num_ai_blank: 2, num_ai_analyzed: 8, pct_ai_blank: 20 }), /20\.0%.*2 \/ 10.*2 still without/s);
+assert.doesNotMatch(context.renderAiBlankEstimate({ num_total: 10, num_ai_blank: 0, num_ai_analyzed: 10, pct_ai_blank: 0 }), /Not available|without AI/);
+assert.match(context.renderAiBlankEstimate({ problems_remaining: 4, num_ai_blank_remaining: 2, num_ai_analyzed_remaining: 4, pct_ai_blank_remaining: 50 }, true), /50\.0%.*2 \/ 4/);
+console.log('Blank estimate display tests passed');

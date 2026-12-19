@@ -3634,6 +3634,18 @@ async function refreshStatsSectionsFromCanvas() {
 }
 
 // Load statistics
+function renderAiBlankEstimate(stats, remainingOnly = false) {
+    const total = remainingOnly ? stats.problems_remaining : stats.num_total;
+    const blanks = remainingOnly ? stats.num_ai_blank_remaining : stats.num_ai_blank;
+    const analyzed = remainingOnly ? stats.num_ai_analyzed_remaining : stats.num_ai_analyzed;
+    const pct = remainingOnly ? stats.pct_ai_blank_remaining : stats.pct_ai_blank;
+    if (!total) return remainingOnly ? 'No responses left to grade' : 'No responses';
+    if (!analyzed || pct == null) return `Not available — ${total} response(s) without AI analysis`;
+    const unknown = Math.max(0, total - analyzed);
+    return `<strong>${pct.toFixed(1)}%</strong> (${blanks} / ${total} responses flagged blank)` +
+        (unknown ? `<br><small>${unknown} still without AI analysis; estimate may increase.</small>` : '');
+}
+
 async function loadStatistics(sectionFilter) {
     void loadFeedbackFormat();
     try {
@@ -3807,6 +3819,11 @@ async function loadStatistics(sectionFilter) {
 
         container.innerHTML = sectionFilterHtml + examStatsHtml + `
             <h3>Grading Progress</h3>
+            <div class="stat-card" style="margin-bottom: 16px;">
+                <h3>Estimated blanks among remaining responses</h3>
+                <div>${renderAiBlankEstimate(stats, true)}</div>
+                <p style="color: var(--gray-600); font-size: 13px;">Based on saved AI blank detection for ungraded responses. These responses still need review; they have not been automatically graded.</p>
+            </div>
             <div class="overall-stats">
                 <div class="stat-card">
                     <h3>Total Submissions</h3>
@@ -3916,6 +3933,10 @@ async function loadStatistics(sectionFilter) {
                             </div>
                         </div>
 
+                        <div style="padding-top: 8px; margin-bottom: 12px; border-top: 1px solid var(--gray-200); font-size: 13px;">
+                            <div>AI-estimated blanks: ${renderAiBlankEstimate(ps)}</div>
+                            <div style="margin-top: 6px;">Among remaining: ${renderAiBlankEstimate({ ...ps, problems_remaining: ps.num_total - ps.num_graded }, true)}</div>
+                        </div>
                         <div style="padding-top: 8px; border-top: 1px solid var(--gray-200); text-align: center;">
                             <div style="color: var(--gray-700); font-size: 13px; font-weight: 500;">
                                 Graded: ${ps.num_graded} / ${ps.num_total} (${problemProgress.toFixed(0)}%)

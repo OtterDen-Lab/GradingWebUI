@@ -2998,3 +2998,62 @@ def test_matching_roster_can_be_reused_after_confirmation(client, monkeypatch):
   response = client.get(f"/api/matching/{session_id}/students?use_cached_roster=true")
   assert response.status_code == 200
   assert response.json()["students"][0]["user_id"] == 101
+
+
+def test_statistics_estimates_ai_blanks_in_remaining_work(client):
+  session_id = create_test_session(client, "Blank workload estimates")
+  SessionRepository().update_metadata(session_id, {"cached_canvas_students": [
+    {"user_id": 101, "name": "One", "section": "01"},
+    {"user_id": 202, "name": "Two", "section": "02"},
+  ]})
+  # Graded AI blanks contribute to the question estimate, not remaining work.
+  # A heuristic-only blank is unknown to AI, rather than counted as an AI blank.
+  rows = [(1, True, True, False, 101), (1, False, True, False, 101),
+          (1, False, None, True, 101), (2, False, False, False, 101),
+          (2, False, True, False, 202)]
+  for index, (question, graded, ai_blank, heuristic_blank, user_id) in enumerate(rows):
+    _, problem_id = seed_submission_with_problem(
+      session_id, document_id=index, problem_number=question,
+      canvas_user_id=user_id, graded=graded, score=0 if graded else None,
+      is_blank=heuristic_blank,
+    )
+    with get_db_connection() as conn:
+      conn.execute("UPDATE problems SET transcription_is_blank = ? WHERE id = ?",
+                   (ai_blank, problem_id))
+
+  response = client.get(f"/api/sessions/{session_id}/stats")
+  assert response.status_code == 200
+  stats = response.json()
+  assert stats["num_ai_blank_remaining"] == 2
+  assert stats["problems_remaining"] == 4
+  assert stats["num_ai_analyzed_remaining"] == 3
+  assert stats["pct_ai_blank_remaining"] == 50
+  first, second = stats["problem_stats"]
+  assert first["num_ai_blank"] == 2
+  assert first["pct_ai_blank"] == pytest.approx(200 / 3)
+  assert first["num_ai_analyzed"] == 2
+  assert first["pct_ai_blank_remaining"] == 50
+  assert second["pct_ai_blank"] == 50
+
+  filtered = client.get(f"/api/sessions/{session_id}/stats?section=01").json()
+  assert filtered["num_ai_blank_remaining"] == 1
+  assert filtered["pct_ai_blank_remaining"] == pytest.approx(100 / 3)
+  assert filtered["problem_stats"][1]["pct_ai_blank"] == 0
+
+  # Completed work has no remaining percentage, rather than division by zero.
+  with get_db_connection() as conn:
+    conn.execute("UPDATE problems SET graded = 1, score = 0 WHERE session_id = ?", (session_id,))
+  finished = client.get(f"/api/sessions/{session_id}/stats").json()
+  assert finished["problems_remaining"] == 0
+  assert finished["num_ai_blank_remaining"] == 0
+  assert finished["pct_ai_blank_remaining"] is None
+
+
+def test_statistics_without_ai_analysis_has_no_blank_estimate(client):
+  session_id = create_test_session(client)
+  SessionRepository().update_metadata(session_id, {"mock_roster": True})
+  seed_submission_with_problem(session_id, is_blank=True)
+  stats = client.get(f"/api/sessions/{session_id}/stats").json()
+  assert stats["pct_ai_blank_remaining"] is None
+  assert stats["num_ai_analyzed_remaining"] == 0
+  assert stats["problem_stats"][0]["pct_ai_blank"] is None
