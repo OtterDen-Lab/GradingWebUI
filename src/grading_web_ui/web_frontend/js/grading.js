@@ -49,6 +49,7 @@ const DEFAULT_SUBJECTIVE_BUCKETS = [
 const TAG_SIGNATURE_DELIMITER = '|';
 
 function invalidateNextProblemPrefetch() {
+    resetGradingTally();
     prefetchedNextProblems.length = 0;
     prefetchQueueInFlight = false;
     prefetchQueueProblemNumber = null;
@@ -612,33 +613,42 @@ function renderGradingProgressText() {
     if (progressEl) progressEl.textContent = progressText;
 }
 
-const LIVE_COUNT_FIELDS = [
-    'current_index', 'total_count', 'ungraded_blank', 'ungraded_nonblank',
-    'ungraded_ai_blank', 'ungraded_likely_nonblank',
-    'subjective_triaged_count', 'subjective_untriaged_count',
-];
-
+// Local progress tally for the current problem number.
+//
 // Prefetched problems carry the counts from when they were fetched, which lag
-// behind by however many grades were submitted since. Refresh them on display.
-async function refreshCurrentProblemCounts() {
-    if (!currentSession || !currentProblem) return;
-    const problem = currentProblem;
-    // Previously graded problems (Back/review) keep their own position.
-    if (problem.graded) return;
-    try {
-        const response = await fetch(
-            `${API_BASE}/problems/${currentSession.id}/${problem.problem_number}/counts`
-        );
-        if (!response.ok) return;
-        const counts = await response.json();
-        if (currentProblem !== problem) return;
-        LIVE_COUNT_FIELDS.forEach((field) => {
-            if (field in counts) problem[field] = counts[field];
-        });
-        renderGradingProgressText();
-    } catch (error) {
-        console.debug('Could not refresh problem counts:', error);
+// behind by however many grades happened since. Instead of trusting those, the
+// tally is seeded from a problem loaded directly from the server and then
+// updated locally as grades are submitted. Skip and Back change nothing.
+let gradingTally = null;
+
+const TALLY_FIELDS = ['current_index', 'total_count', 'ungraded_ai_blank', 'ungraded_likely_nonblank'];
+
+function seedGradingTally(problem) {
+    if (!problem || problem.graded || isGroupingMode(problem.grading_mode)) return;
+    gradingTally = { problem_number: Number(problem.problem_number) };
+    TALLY_FIELDS.forEach((field) => { gradingTally[field] = toNonNegativeNumber(problem[field], 0); });
+}
+
+function resetGradingTally() {
+    gradingTally = null;
+}
+
+// Record a submitted grade for a response that was ungraded when shown.
+function recordGradeInTally(problem) {
+    if (!gradingTally || !problem || Number(problem.problem_number) !== gradingTally.problem_number) return;
+    gradingTally.current_index = Math.min(gradingTally.current_index + 1, gradingTally.total_count + 1);
+    if (problem.transcription_is_blank === true) {
+        gradingTally.ungraded_ai_blank = Math.max(gradingTally.ungraded_ai_blank - 1, 0);
+    } else {
+        gradingTally.ungraded_likely_nonblank = Math.max(gradingTally.ungraded_likely_nonblank - 1, 0);
     }
+}
+
+// Overwrite a displayed ungraded problem's (possibly stale) counts from the tally.
+function applyGradingTally(problem) {
+    if (!gradingTally || !problem || problem.graded) return;
+    if (Number(problem.problem_number) !== gradingTally.problem_number) return;
+    TALLY_FIELDS.forEach((field) => { problem[field] = gradingTally[field]; });
 }
 
 function getEstimatedRemainingBlankCount() {
@@ -1927,8 +1937,8 @@ function displayCurrentProblem() {
         subjectiveNotesInput.value = currentProblem.subjective_notes || '';
     }
 
+    applyGradingTally(currentProblem);
     renderGradingProgressText();
-    refreshCurrentProblemCounts();
     applyGradingModeUI();
     refreshOverallProgressFromCachedStats();
 
@@ -2109,6 +2119,7 @@ async function loadProblemOrMostRecent() {
         if (nextResponse.ok) {
             // Found an ungraded problem, load it directly
             currentProblem = await nextResponse.json();
+            seedGradingTally(currentProblem);
             await loadSubjectiveSettings(currentProblemNumber);
             addToHistory(currentProblem);
             displayCurrentProblem();
@@ -2393,6 +2404,8 @@ async function loadNextProblem(options = {}) {
         }
 
         currentProblem = await response.json();
+        // Fetched directly (not from the prefetch queue), so its counts are current.
+        seedGradingTally(currentProblem);
         await loadSubjectiveSettings(currentProblemNumber);
 
         // Add to history and display
@@ -2539,8 +2552,9 @@ async function submitGrade() {
     submitBtn.disabled = true;
     submitBtn.textContent = 'Submitting...';
 
+    const gradedProblem = currentProblem;
     try {
-        const response = await fetch(`${API_BASE}/problems/${currentProblem.id}/grade`, {
+        const response = await fetch(`${API_BASE}/problems/${gradedProblem.id}/grade`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ score, feedback })
@@ -2552,6 +2566,9 @@ async function submitGrade() {
 
         // Mark that we just graded this problem number
         lastGradedProblemNumber = currentProblemNumber;
+        if (!gradedProblem.graded) {
+            recordGradeInTally(gradedProblem);
+        }
 
         // Load next problem first so navigation feels responsive on slower links.
         const progressPromise = updateOverallProgress();
@@ -5214,6 +5231,7 @@ async function refreshCurrentProblemAfterHandwritingBatch() {
     const response = await fetch(`${API_BASE}/problems/${currentProblem.id}`);
     if (!response.ok) throw new Error('Unable to refresh the current response');
     currentProblem = await response.json();
+    seedGradingTally(currentProblem);
     displayCurrentProblem();
 }
 
