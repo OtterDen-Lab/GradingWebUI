@@ -274,10 +274,8 @@ class ExamProcessor:
       else:
         unmatched_submissions.append(submission)
     
-    self.post_process_submissions(
-      matched_submissions + unmatched_submissions,
-      [self.identify_blanks]
-    )
+    # Blank detection is handled by AI handwriting analysis; the
+    # template-diff heuristic proved unreliable and is no longer applied.
     
     log.info(
       f"Matched: {len(matched_submissions)}, Unmatched: {len(unmatched_submissions)}"

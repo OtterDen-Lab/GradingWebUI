@@ -8,7 +8,10 @@ const fn = source.slice(source.indexOf('function renderOverallProgressFromStats(
     source.indexOf('function refreshOverallProgressFromCachedStats('));
 
 function makeEl(id) {
-    return { id, style: {}, children: [], className: '', textContent: '', innerHTML: '',
+    return { id, style: {}, children: [], className: '', textContent: '',
+        // Like the DOM, assigning innerHTML replaces existing children.
+        set innerHTML(value) { this.children = []; },
+        get innerHTML() { return ''; },
         appendChild(child) { this.children.push(child); } };
 }
 const ids = ['overall-progress-label', 'overall-problem-segments', 'current-problem-window',
@@ -26,9 +29,9 @@ const context = vm.createContext({
 vm.runInContext(fn, context);
 
 const stats = {
-    total_problems: 30, problems_graded: 12, progress_percentage: 40,
+    total_problems: 30, problems_graded: 9, progress_percentage: 40,
     problem_stats: [
-        { problem_number: 1, num_total: 10, num_graded: 10, num_predicted_blank_remaining: 0 },
+        { problem_number: 1, num_total: 10, num_graded: 7, num_predicted_blank_remaining: 2 },
         { problem_number: 2, num_total: 10, num_graded: 2, num_predicted_blank_remaining: 4 },
         { problem_number: 3, num_total: 10, num_graded: 0, num_predicted_blank_remaining: 5 },
     ],
@@ -41,10 +44,18 @@ assert.equal(els['current-problem-window-ungraded'].style.width, '80%');
 
 const segments = els['overall-problem-segments'].children;
 const blankStrips = (seg) => seg.children.filter((c) => c.className === 'problem-progress-segment-blank');
-// Upcoming problem 3 gets a strip; finished and current problems do not.
-assert.equal(blankStrips(segments[0]).length, 0);
+// Earlier and later problems with ungraded work both get a strip; the current
+// problem's strip is drawn by its window instead.
+assert.equal(blankStrips(segments[0]).length, 1);
+assert.equal(blankStrips(segments[0])[0].style.width, '20%');
 assert.equal(blankStrips(segments[1]).length, 0);
 assert.equal(blankStrips(segments[2]).length, 1);
 assert.equal(blankStrips(segments[2])[0].style.width, '50%');
+
+// A fully graded problem shows no strip even if stale counts linger.
+context.renderOverallProgressFromStats({ ...stats, problem_stats: [
+    { problem_number: 1, num_total: 10, num_graded: 10, num_predicted_blank_remaining: 3 },
+    stats.problem_stats[1], stats.problem_stats[2]] });
+assert.equal(blankStrips(els['overall-problem-segments'].children[0]).length, 0);
 
 console.log('Progress predicted-blank tests passed');

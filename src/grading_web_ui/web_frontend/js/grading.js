@@ -585,8 +585,8 @@ function toNonNegativeNumber(value, fallback = 0) {
     return Math.max(0, parsed);
 }
 
-// Ungraded responses expected to need real grading (not blank). The server
-// prefers the AI blank judgment and falls back to the heuristic flag.
+// Ungraded responses expected to need real grading: those the AI handwriting
+// analysis has not judged blank.
 function formatLikelyLeftToGrade(problem) {
     const likely = problem?.ungraded_likely_nonblank;
     if (likely === null || likely === undefined) return '';
@@ -1378,8 +1378,9 @@ function renderOverallProgressFromStats(stats) {
             segmentFill.style.width = `${gradedPercentWithin}%`;
             segment.appendChild(segmentFill);
 
-            // Upcoming problems: show predicted blanks at the right end of the segment.
-            if (ps.problem_number > Number(currentProblemNumber)) {
+            // Show predicted blanks at the right end of every problem with ungraded
+            // work. The current problem's window draws its own strip on top.
+            if (ps.problem_number !== Number(currentProblemNumber)) {
                 const remaining = Math.max(ps.num_total - gradedCount, 0);
                 const predictedBlank = Math.min(
                     Math.max(ps.num_predicted_blank_remaining || 0, 0), remaining);
@@ -1878,18 +1879,9 @@ function displayCurrentProblem() {
                 ? ` (${currentProblem.subjective_untriaged_count} remaining, est. blank ${estimatedBlank})`
                 : ` (${currentProblem.subjective_untriaged_count} remaining)`;
         }
-    } else if (currentProblem.ungraded_blank > 0 || currentProblem.ungraded_nonblank > 0) {
-        const blankCounts = [];
-        if (currentProblem.ungraded_heuristic_blank > 0) {
-            blankCounts.push(`${currentProblem.ungraded_heuristic_blank} heuristic blank`);
-        }
-        if (currentProblem.ungraded_ai_blank > 0) {
-            blankCounts.push(`${currentProblem.ungraded_ai_blank} AI blank`);
-        }
-        if (blankCounts.length) {
-            progressText += formatLikelyLeftToGrade(currentProblem);
-            progressText += ` (${blankCounts.join('; ')})`;
-        }
+    } else if (currentProblem.ungraded_ai_blank > 0) {
+        progressText += formatLikelyLeftToGrade(currentProblem);
+        progressText += ` (${currentProblem.ungraded_ai_blank} AI blank)`;
     }
 
     document.getElementById('grading-progress').textContent = progressText;
@@ -1936,7 +1928,7 @@ function displayCurrentProblem() {
         const oldAiIndicator = document.getElementById('ai-graded-indicator');
         if (oldAiIndicator) oldAiIndicator.remove();
     } else if (currentProblem.score != null && !currentProblem.graded) {
-        // AI-graded suggestion should override heuristic blank flag
+        // AI-graded suggestion takes priority over the blank indicator
         document.getElementById('score-input').value = currentProblem.score != null ? currentProblem.score : '';
         document.getElementById('feedback-input').value = currentProblem.response_specific_feedback || '';
 
@@ -1969,9 +1961,9 @@ function displayCurrentProblem() {
         if (indicatorContainer) {
             indicatorContainer.appendChild(aiIndicator);
         }
-    } else if (currentProblem.is_blank) {
-        // Keep the score field empty for blanks so the grader can decide whether
-        // to enter a numeric score or explicitly type '-' for a blank.
+    } else if (currentProblem.transcription_is_blank === true) {
+        // AI handwriting analysis judged this blank. Keep the score empty so the
+        // grader decides whether to enter a score or type '-' for a blank.
         document.getElementById('score-input').value = '';
         document.getElementById('feedback-input').value =
             currentProblem.response_specific_feedback || '';
@@ -1983,8 +1975,7 @@ function displayCurrentProblem() {
         blankIndicator.innerHTML = `
             <strong>⚠️ Blank Detected</strong>
             <div style="font-size: 12px; margin-top: 5px;">
-                Confidence: ${(currentProblem.blank_confidence * 100).toFixed(0)}%
-                (${currentProblem.blank_method || 'heuristic'})
+                AI handwriting analysis judged this response blank
             </div>
         `;
 
@@ -2044,18 +2035,6 @@ function renderHandwritingAnalysisIndicator() {
         badges.push('<span style="background:#7f1d1d;color:white;padding:3px 7px;border-radius:999px;">AI handwriting: irrelevant</span>');
     } else if (currentProblem.transcription_is_relevant === true) {
         badges.push('<span style="background:#166534;color:white;padding:3px 7px;border-radius:999px;">AI handwriting: relevant</span>');
-    }
-
-    const heuristicBlank = Boolean(currentProblem.is_blank);
-    const handwritingBlank = currentProblem.transcription_is_blank;
-    if (typeof handwritingBlank === 'boolean') {
-        if (heuristicBlank && handwritingBlank) {
-            badges.push('<span style="background:#1d4ed8;color:white;padding:3px 7px;border-radius:999px;">Strong blank signal: heuristic and AI agree</span>');
-        } else if (heuristicBlank !== handwritingBlank) {
-            badges.push(
-                `<span style="background:#b45309;color:white;padding:3px 7px;border-radius:999px;">Blank detectors disagree: ${heuristicBlank ? 'heuristic says blank' : 'heuristic says not blank'}, AI says ${handwritingBlank ? 'blank' : 'not blank'}</span>`
-            );
-        }
     }
 
     const indicator = document.createElement('div');

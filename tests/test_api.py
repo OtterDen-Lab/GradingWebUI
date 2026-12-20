@@ -3168,12 +3168,12 @@ def test_problem_counts_estimate_ungraded_responses_left_to_grade(client):
   session_id = create_test_session(client, "Likely Left To Grade")
   # (heuristic is_blank, AI transcription_is_blank, graded)
   cases = [
-    (True, True, False),    # blank by both: not left to grade
-    (True, None, False),    # heuristic only, no AI yet: not left
+    (True, True, False),    # AI says blank: not left to grade
+    (True, None, False),    # heuristic only is ignored: left
     (False, True, False),   # AI says blank: not left
-    (True, False, False),   # AI says not blank, overriding heuristic: left
+    (True, False, False),   # AI says not blank: left
     (False, None, False),   # nothing says blank: left
-    (False, False, False),  # both say not blank: left
+    (False, False, False),  # AI says not blank: left
     (False, False, True),   # already graded: not counted
   ]
   for index, (is_blank, ai_blank, graded) in enumerate(cases, start=1):
@@ -3186,7 +3186,9 @@ def test_problem_counts_estimate_ungraded_responses_left_to_grade(client):
         (None if ai_blank is None else int(ai_blank), problem_id))
 
   counts = ProblemRepository().get_counts_for_problem_number(session_id, 1)
-  assert counts["ungraded_likely_nonblank"] == 3
+  assert counts["ungraded_likely_nonblank"] == 4
+  assert counts["ungraded_ai_blank"] == 2
+  assert "ungraded_heuristic_blank" not in counts
 
 
 def test_session_stats_report_predicted_blank_remaining(client):
@@ -3205,5 +3207,36 @@ def test_session_stats_report_predicted_blank_remaining(client):
   response = client.get(f"/api/sessions/{session_id}/stats")
   assert response.status_code == 200
   row = next(ps for ps in response.json()["problem_stats"] if ps["problem_number"] == 1)
-  assert row["num_predicted_blank_remaining"] == 3
+  # Only the two AI-blank responses count; heuristic-only flags are ignored.
+  assert row["num_predicted_blank_remaining"] == 2
   assert row["num_blank_ungraded"] == 0
+
+
+def test_upload_processing_no_longer_applies_heuristic_blank_detection(monkeypatch):
+  """Template-diff blank detection must not run during exam processing."""
+  from grading_web_ui.web_api.services.exam_processor import ExamProcessor
+
+  def fail(*args, **kwargs):
+    raise AssertionError("heuristic blank detection should not run")
+
+  monkeypatch.setattr(ExamProcessor, "identify_blanks", staticmethod(fail))
+  monkeypatch.setattr(ExamProcessor, "_detect_blanks_template_diff", staticmethod(fail))
+  import inspect
+  source = inspect.getsource(ExamProcessor)
+  assert "[self.identify_blanks]" not in source
+
+
+def test_autograder_rows_use_ai_blank_judgment_only(client):
+  """Autograding must not shortcut heuristic-only blanks to a zero score."""
+  from grading_web_ui.web_api.repositories.problem_repository import ProblemRepository
+
+  session_id = create_test_session(client, "Autograder Blank Source")
+  for index, (is_blank, ai_blank) in enumerate([(True, None), (False, True), (True, False)], start=1):
+    _, problem_id = seed_submission_with_problem(
+      session_id, document_id=index, student_name=f"Student {index}", is_blank=is_blank)
+    with get_db_connection() as conn:
+      conn.execute("UPDATE problems SET transcription_is_blank = ? WHERE id = ?",
+                   (None if ai_blank is None else int(ai_blank), problem_id))
+
+  rows = ProblemRepository().get_ungraded_for_problem_number(session_id, 1)
+  assert [row["is_blank"] for row in rows] == [False, True, False]

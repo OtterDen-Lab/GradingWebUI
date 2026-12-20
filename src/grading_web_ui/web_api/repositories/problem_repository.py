@@ -384,7 +384,7 @@ class ProblemRepository(BaseRepository[Problem]):
             WHEN transcription_is_blank = 1 THEN 3
             WHEN transcription_is_relevant = 0 THEN 1
             ELSE 0
-          END, is_blank ASC, RANDOM()
+          END, RANDOM()
           LIMIT 1
           """,
           (session_id, problem_number)
@@ -400,7 +400,7 @@ class ProblemRepository(BaseRepository[Problem]):
           WHEN transcription_is_blank = 1 THEN 3
           WHEN transcription_is_relevant = 0 THEN 1
           ELSE 0
-        END, is_blank ASC, RANDOM()
+        END, RANDOM()
         LIMIT 1
       """, (session_id, problem_number, *exclude_ids))
       row = cursor.fetchone()
@@ -435,7 +435,7 @@ class ProblemRepository(BaseRepository[Problem]):
             WHEN p.transcription_is_blank = 1 THEN 3
             WHEN p.transcription_is_relevant = 0 THEN 1
             ELSE 0
-          END, p.is_blank ASC, RANDOM()
+          END, RANDOM()
           LIMIT 1
           """,
           (session_id, problem_number)
@@ -454,7 +454,7 @@ class ProblemRepository(BaseRepository[Problem]):
           WHEN p.transcription_is_blank = 1 THEN 3
           WHEN p.transcription_is_relevant = 0 THEN 1
           ELSE 0
-        END, p.is_blank ASC, RANDOM()
+        END, RANDOM()
         LIMIT 1
       """, (session_id, problem_number, *exclude_ids))
       row = cursor.fetchone()
@@ -875,15 +875,14 @@ class ProblemRepository(BaseRepository[Problem]):
         SELECT
           COUNT(*) as total,
           SUM(CASE WHEN graded = 1 THEN 1 ELSE 0 END) as graded,
-          SUM(CASE WHEN graded = 0 AND is_blank = 1 THEN 1 ELSE 0 END) as ungraded_blank,
-          SUM(CASE WHEN graded = 0 AND is_blank = 1 THEN 1 ELSE 0 END) as ungraded_heuristic_blank,
+          SUM(CASE WHEN graded = 0 AND transcription_is_blank = 1 THEN 1 ELSE 0 END) as ungraded_blank,
           SUM(CASE WHEN graded = 0 AND transcription_is_blank = 1 THEN 1 ELSE 0 END) as ungraded_ai_blank,
           SUM(CASE WHEN transcription_is_blank = 1 THEN 1 ELSE 0 END) as ai_blank,
           SUM(CASE WHEN transcription_is_blank IS NOT NULL THEN 1 ELSE 0 END) as ai_analyzed,
           SUM(CASE WHEN graded = 0 AND transcription_is_blank IS NOT NULL THEN 1 ELSE 0 END) as ungraded_ai_analyzed,
-          SUM(CASE WHEN graded = 0 AND is_blank = 0 THEN 1 ELSE 0 END) as ungraded_nonblank,
-          SUM(CASE WHEN graded = 0
-                    AND COALESCE(transcription_is_blank, is_blank, 0) = 0
+          SUM(CASE WHEN graded = 0 AND COALESCE(transcription_is_blank, 0) = 0
+                   THEN 1 ELSE 0 END) as ungraded_nonblank,
+          SUM(CASE WHEN graded = 0 AND COALESCE(transcription_is_blank, 0) = 0
                    THEN 1 ELSE 0 END) as ungraded_likely_nonblank
         FROM problems p
         JOIN submissions s ON s.id = p.submission_id
@@ -895,14 +894,14 @@ class ProblemRepository(BaseRepository[Problem]):
         "total": row["total"] or 0,
         "graded": row["graded"] or 0,
         "ungraded_blank": row["ungraded_blank"] or 0,
-        "ungraded_heuristic_blank": row["ungraded_heuristic_blank"] or 0,
         "ungraded_ai_blank": row["ungraded_ai_blank"] or 0,
         "ai_blank": row["ai_blank"] or 0,
         "ai_analyzed": row["ai_analyzed"] or 0,
         "ungraded_ai_analyzed": row["ungraded_ai_analyzed"] or 0,
         "ungraded_nonblank": row["ungraded_nonblank"] or 0,
-        # Ungraded responses expected to need real grading: the AI blank
-        # judgment wins when present, otherwise the heuristic flag is used.
+        # Ungraded responses expected to need real grading: everything the
+        # AI handwriting analysis has not judged blank. The import-time
+        # heuristic blank flag is intentionally ignored.
         "ungraded_likely_nonblank": row["ungraded_likely_nonblank"] or 0,
       }
 
@@ -1415,12 +1414,14 @@ class ProblemRepository(BaseRepository[Problem]):
       problem_number: Problem number
 
     Returns:
-      List of dicts with problem fields (id, region_coords, submission_id, is_blank)
+      List of dicts with problem fields (id, region_coords, submission_id,
+      is_blank from AI handwriting analysis)
     """
     with self._get_connection() as conn:
       cursor = conn.cursor()
       cursor.execute("""
-        SELECT id, region_coords, submission_id, is_blank, qr_encrypted_data, max_points
+        SELECT id, region_coords, submission_id, transcription_is_blank,
+               qr_encrypted_data, max_points
         FROM problems
         WHERE session_id = ? AND problem_number = ? AND graded = 0
         ORDER BY id
@@ -1432,7 +1433,9 @@ class ProblemRepository(BaseRepository[Problem]):
           "id": row["id"],
           "region_coords": row["region_coords"],
           "submission_id": row["submission_id"],
-          "is_blank": row["is_blank"],
+          # Only the AI handwriting judgment counts as blank for ungraded
+          # work; the import-time heuristic flag is ignored.
+          "is_blank": row["transcription_is_blank"] == 1,
           "qr_encrypted_data": row["qr_encrypted_data"],
           "max_points": row["max_points"]
         })
