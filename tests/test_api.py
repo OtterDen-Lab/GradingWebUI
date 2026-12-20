@@ -3011,3 +3011,21 @@ def test_single_problem_endpoint_includes_blank_counts(client, monkeypatch):
   assert payload["total_count"] == 2
   assert payload["ungraded_ai_blank"] == 1
   assert payload["ungraded_likely_nonblank"] == 1
+
+
+def test_handwriting_latency_endpoint_summarizes_recorded_events(client):
+  from grading_web_ui.web_api.services import model_latency
+
+  empty = client.get("/api/ai-settings/latency/handwriting")
+  assert empty.status_code == 200
+  assert empty.json() == {"rows": []}
+
+  for duration in (100, 300):
+    model_latency.record("handwriting", "bifrost", "vision", duration, "success")
+  model_latency.record("handwriting", "bifrost", "vision", 50, "error")
+
+  rows = client.get("/api/ai-settings/latency/handwriting").json()["rows"]
+  assert rows == [{
+    "provider": "bifrost", "model_id": "vision", "server_name": None,
+    "samples": 2, "failures": 1, "p50_ms": 100.0, "p90_ms": 300.0,
+  }]
