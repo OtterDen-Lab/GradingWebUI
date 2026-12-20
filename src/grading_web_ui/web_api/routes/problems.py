@@ -18,7 +18,7 @@ import fitz  # PyMuPDF
 
 from ..models import (ProblemResponse, GradeSubmission, ManualQRCodeSubmission,
                       SubjectiveTriageSubmission)
-from ..database import get_db_connection, update_problem_stats
+from ..database import get_db_connection
 from ..repositories import (ProblemRepository, SubmissionRepository,
                             SessionRepository, ProblemMetadataRepository,
                             SubjectiveTriageRepository)
@@ -1111,9 +1111,6 @@ async def grade_problem(
   # If this response had a subjective triage assignment, clear it now that
   # the response is explicitly graded.
   SubjectiveTriageRepository().clear(problem_id)
-
-  # Update statistics after grading
-  update_problem_stats(problem.session_id)
 
   return {
     "status": "graded",

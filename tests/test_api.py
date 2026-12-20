@@ -5,6 +5,7 @@ import asyncio
 import base64
 import csv
 import io
+import json
 import os
 import time
 from pathlib import Path
@@ -18,7 +19,6 @@ from grading_web_ui.web_api.database import get_db_connection
 from grading_web_ui.web_api.repositories.session_repository import SessionRepository
 from grading_web_ui.web_api.repositories.problem_metadata_repository import ProblemMetadataRepository
 from grading_web_ui.web_api.repositories.feedback_tag_repository import FeedbackTagRepository
-from grading_web_ui.web_api.repositories.problem_stats_repository import ProblemStatsRepository
 from grading_web_ui.web_api.repositories.session_assignment_repository import SessionAssignmentRepository
 from grading_web_ui.web_api.repositories import with_transaction
 from grading_web_ui.web_api.domain.submission import Submission
@@ -694,14 +694,12 @@ def test_delete_session_with_dependent_rows(client):
       "max_points": 10.0
     }],
   )
-  ProblemStatsRepository().bulk_insert_for_session(
-    session_id,
-    [{
-      "problem_number": 1,
-      "num_total": 1,
-      "num_graded": 0
-    }],
-  )
+  # problem_stats is no longer written, but older databases still have rows
+  # that session deletion must clean up.
+  with get_db_connection() as conn:
+    conn.execute(
+      "INSERT INTO problem_stats (session_id, problem_number, num_graded, num_total) "
+      "VALUES (?, 1, 0, 1)", (session_id, ))
   FeedbackTagRepository().bulk_insert_for_session(
     session_id,
     [{
@@ -2454,8 +2452,8 @@ def test_encryption_key_test_endpoint_handles_invalid_payload(client):
   assert response.json().get("status") == "failed"
 
 
-def test_session_export_includes_stats_metadata_and_tags(client):
-  """Session export should include problem_stats, problem_metadata, and feedback_tags."""
+def test_session_export_includes_metadata_and_tags(client):
+  """Session export should include problem_metadata and feedback_tags."""
   session_id = create_test_session(client, "Export Coverage Test")
   seed_submission_with_problem(session_id,
                                file_hash="hash-export-1",
@@ -2463,17 +2461,6 @@ def test_session_export_includes_stats_metadata_and_tags(client):
                                score=4.0,
                                feedback="nice work")
 
-  ProblemStatsRepository().bulk_insert_for_session(
-    session_id,
-    [{
-      "problem_number": 1,
-      "avg_score": 4.0,
-      "min_score": 4.0,
-      "max_score": 4.0,
-      "num_graded": 1,
-      "num_total": 1,
-    }],
-  )
   ProblemMetadataRepository().bulk_insert_for_session(
     session_id,
     [{
@@ -2497,8 +2484,7 @@ def test_session_export_includes_stats_metadata_and_tags(client):
   assert export_response.status_code == 200
   payload = export_response.json()
   assert payload["session"]["id"] == session_id
-  assert len(payload["problem_stats"]) == 1
-  assert payload["problem_stats"][0]["problem_number"] == 1
+  assert "problem_stats" not in payload
   assert len(payload["problem_metadata"]) == 1
   assert payload["problem_metadata"][0]["problem_number"] == 1
   assert len(payload["feedback_tags"]) == 1
@@ -2553,52 +2539,6 @@ def test_finalize_rejects_when_finalize_lock_active(client):
     workflow_locks.release("finalize", session_id)
 
 
-def test_finalize_rejects_when_autograde_lock_active(client):
-  """Finalize endpoint should reject when autograding lock is active."""
-  session_id = create_test_session(client, "Finalize vs Autograde Lock Test")
-  seed_submission_with_problem(session_id,
-                               student_name="Student Lock",
-                               canvas_user_id=9010,
-                               graded=True,
-                               score=4.0)
-
-  assert workflow_locks.acquire("autograde", session_id) is True
-  try:
-    response = client.post(f"/api/finalize/{session_id}/finalize")
-    assert response.status_code == 409
-    assert "autograding is in progress" in response.json()["detail"].lower()
-  finally:
-    workflow_locks.release("autograde", session_id)
-
-
-def test_autograde_all_rejects_when_finalize_lock_active(client):
-  """Autograde endpoint should reject while finalization lock is active for session."""
-  session_id = create_test_session(client, "Autograde Lock Test")
-  seed_submission_with_problem(session_id,
-                               student_name="Student Lock",
-                               file_hash="lock-hash",
-                               graded=False)
-
-  assert workflow_locks.acquire("finalize", session_id) is True
-  try:
-    response = client.post(f"/api/ai-grader/{session_id}/autograde-all",
-                           json={
-                             "mode": "image-only",
-                             "settings": {
-                               "batch_size": "small",
-                               "image_quality": "medium",
-                               "include_answer": False,
-                               "include_default_feedback": False,
-                               "auto_accept": False,
-                               "dry_run": True
-                             }
-                           })
-    assert response.status_code == 409
-    assert "finalization is in progress" in response.json()["detail"].lower()
-  finally:
-    workflow_locks.release("finalize", session_id)
-
-
 def test_finalize_concurrent_requests_allow_only_one_start(client, monkeypatch):
   """Concurrent finalize starts should allow one start and reject the overlap."""
   from grading_web_ui.web_api.routes import finalize as finalize_routes
@@ -2623,53 +2563,6 @@ def test_finalize_concurrent_requests_allow_only_one_start(client, monkeypatch):
 
   with ThreadPoolExecutor(max_workers=2) as executor:
     statuses = list(executor.map(lambda _: start_finalize(), range(2)))
-
-  assert sorted(statuses) == [200, 409]
-
-
-def test_autograde_all_concurrent_requests_allow_only_one_start(client,
-                                                                 monkeypatch):
-  """Concurrent autograde-all starts should allow one start and reject overlap."""
-  from grading_web_ui.web_api.routes import ai_grader as ai_routes
-
-  session_id = create_test_session(client, "Autograde-All Concurrency Test")
-  for doc_id in range(1, 4):
-    seed_submission_with_problem(session_id,
-                                 document_id=doc_id,
-                                 student_name=f"Student Auto {doc_id}",
-                                 file_hash=f"autograde-concurrency-{doc_id}",
-                                 problem_number=doc_id,
-                                 graded=False)
-
-  async def slow_fake_run_autograding_all(target_session_id: int,
-                                          problem_numbers: list,
-                                          totals_by_problem: dict,
-                                          settings: dict,
-                                          stream_id: str, user_id: int):
-    await asyncio.sleep(0.25)
-    workflow_locks.release("autograde", target_session_id)
-
-  monkeypatch.setattr(ai_routes, "run_autograding_all",
-                      slow_fake_run_autograding_all)
-
-  payload = {
-    "mode": "image-only",
-    "settings": {
-      "batch_size": "small",
-      "image_quality": "medium",
-      "include_answer": False,
-      "include_default_feedback": False,
-      "auto_accept": False,
-      "dry_run": True
-    }
-  }
-
-  def start_autograde_all() -> int:
-    return client.post(f"/api/ai-grader/{session_id}/autograde-all",
-                       json=payload).status_code
-
-  with ThreadPoolExecutor(max_workers=2) as executor:
-    statuses = list(executor.map(lambda _: start_autograde_all(), range(2)))
 
   assert sorted(statuses) == [200, 409]
 
@@ -2865,146 +2758,6 @@ def test_export_blank_feedback_example_requires_processed_exam(client):
 
   assert response.status_code == 400
   assert "processed exam" in response.json()["detail"]
-
-
-def test_autograde_image_lifecycle_starts_job(client, monkeypatch):
-  """Autograde image endpoint should start a background job when setup is valid."""
-  from grading_web_ui.web_api.routes import ai_grader as ai_routes
-
-  session_id = create_test_session(client, "Autograde Lifecycle Test")
-  seed_submission_with_problem(session_id,
-                               student_name="Student Auto",
-                               file_hash="autograde-hash",
-                               graded=False)
-
-  async def fake_run_autograding_image(target_session_id: int, problem_number: int,
-                                       settings: dict, stream_id: str,
-                                       user_id: int):
-    workflow_locks.release("autograde", target_session_id)
-
-  monkeypatch.setattr(ai_routes, "run_autograding_image",
-                      fake_run_autograding_image)
-
-  response = client.post(f"/api/ai-grader/{session_id}/autograde",
-                         json={
-                           "mode": "image-only",
-                           "problem_number": 1,
-                           "settings": {
-                             "batch_size": "small",
-                             "image_quality": "medium",
-                             "include_answer": False,
-                             "include_default_feedback": False,
-                             "auto_accept": False,
-                             "dry_run": True
-                           }
-                         })
-  assert response.status_code == 200
-  assert response.json()["status"] == "started"
-  assert workflow_locks.is_active("autograde", session_id) is False
-
-
-def test_autograde_all_lifecycle_starts_job(client, monkeypatch):
-  """Autograde-all endpoint should start a background job for valid sessions."""
-  from grading_web_ui.web_api.routes import ai_grader as ai_routes
-
-  session_id = create_test_session(client, "Autograde-All Lifecycle Test")
-  seed_submission_with_problem(session_id,
-                               student_name="Student Auto 1",
-                               file_hash="autograde-all-hash-1",
-                               problem_number=1,
-                               graded=False)
-  seed_submission_with_problem(session_id,
-                               document_id=2,
-                               student_name="Student Auto 2",
-                               file_hash="autograde-all-hash-2",
-                               problem_number=2,
-                               graded=False)
-
-  async def fake_run_autograding_all(target_session_id: int, problem_numbers: list,
-                                     totals_by_problem: dict, settings: dict,
-                                     stream_id: str, user_id: int):
-    workflow_locks.release("autograde", target_session_id)
-
-  monkeypatch.setattr(ai_routes, "run_autograding_all",
-                      fake_run_autograding_all)
-
-  response = client.post(f"/api/ai-grader/{session_id}/autograde-all",
-                         json={
-                           "mode": "image-only",
-                           "settings": {
-                             "batch_size": "small",
-                             "image_quality": "medium",
-                             "include_answer": False,
-                             "include_default_feedback": False,
-                             "auto_accept": False,
-                             "dry_run": True
-                           }
-                         })
-  assert response.status_code == 200
-  assert response.json()["status"] == "started"
-  assert workflow_locks.is_active("autograde", session_id) is False
-
-
-def test_run_autograding_image_releases_lock_on_failure(monkeypatch):
-  """AI autograde worker should release workflow lock and emit error event on exceptions."""
-  from grading_web_ui.web_api.routes import ai_grader as ai_routes
-
-  session_id = 9898
-  assert workflow_locks.acquire("autograde", session_id) is True
-  captured_events = []
-
-  class FailingAIGrader:
-
-    def autograde_problem_image_only(self, *args, **kwargs):
-      raise RuntimeError("forced test failure")
-
-  async def capture_event(stream_id: str, event_type: str, data: dict):
-    captured_events.append((stream_id, event_type, data))
-
-  monkeypatch.setattr(ai_routes, "AIGraderService",
-                      lambda user_id: FailingAIGrader())
-  monkeypatch.setattr(ai_routes.sse, "send_event", capture_event)
-
-  asyncio.run(
-    ai_routes.run_autograding_image(session_id, 1, {
-      "auto_accept": False,
-      "dry_run": True
-    }, "test_stream", 1))
-
-  assert workflow_locks.is_active("autograde", session_id) is False
-  assert any(event_type == "error" for _, event_type, _ in captured_events)
-
-
-def test_run_autograding_all_releases_lock_on_failure(monkeypatch):
-  """Autograde-all worker should release lock and emit error event on exceptions."""
-  from grading_web_ui.web_api.routes import ai_grader as ai_routes
-
-  session_id = 9899
-  assert workflow_locks.acquire("autograde", session_id) is True
-  captured_events = []
-
-  class FailingAIGrader:
-
-    def autograde_problem_image_only(self, *args, **kwargs):
-      raise RuntimeError("forced autograde-all failure")
-
-  async def capture_event(stream_id: str, event_type: str, data: dict):
-    captured_events.append((stream_id, event_type, data))
-
-  monkeypatch.setattr(ai_routes, "AIGraderService",
-                      lambda user_id: FailingAIGrader())
-  monkeypatch.setattr(ai_routes.sse, "send_event", capture_event)
-
-  asyncio.run(
-    ai_routes.run_autograding_all(session_id, [1], {
-      1: 1
-    }, {
-      "auto_accept": False,
-      "dry_run": True
-    }, "test_stream_all", 1))
-
-  assert workflow_locks.is_active("autograde", session_id) is False
-  assert any(event_type == "error" for _, event_type, _ in captured_events)
 
 
 def test_run_finalization_sets_error_status_and_releases_lock(client,
@@ -3226,36 +2979,6 @@ def test_session_stats_report_predicted_blank_remaining(client):
   assert row["num_blank_ungraded"] == 0
 
 
-def test_upload_processing_no_longer_applies_heuristic_blank_detection(monkeypatch):
-  """Template-diff blank detection must not run during exam processing."""
-  from grading_web_ui.web_api.services.exam_processor import ExamProcessor
-
-  def fail(*args, **kwargs):
-    raise AssertionError("heuristic blank detection should not run")
-
-  monkeypatch.setattr(ExamProcessor, "identify_blanks", staticmethod(fail))
-  monkeypatch.setattr(ExamProcessor, "_detect_blanks_template_diff", staticmethod(fail))
-  import inspect
-  source = inspect.getsource(ExamProcessor)
-  assert "[self.identify_blanks]" not in source
-
-
-def test_autograder_rows_use_ai_blank_judgment_only(client):
-  """Autograding must not shortcut heuristic-only blanks to a zero score."""
-  from grading_web_ui.web_api.repositories.problem_repository import ProblemRepository
-
-  session_id = create_test_session(client, "Autograder Blank Source")
-  for index, (is_blank, ai_blank) in enumerate([(True, None), (False, True), (True, False)], start=1):
-    _, problem_id = seed_submission_with_problem(
-      session_id, document_id=index, student_name=f"Student {index}", is_blank=is_blank)
-    with get_db_connection() as conn:
-      conn.execute("UPDATE problems SET transcription_is_blank = ? WHERE id = ?",
-                   (None if ai_blank is None else int(ai_blank), problem_id))
-
-  rows = ProblemRepository().get_ungraded_for_problem_number(session_id, 1)
-  assert [row["is_blank"] for row in rows] == [False, True, False]
-
-
 def test_single_problem_endpoint_includes_blank_counts(client, monkeypatch):
   """Problems loaded by ID must carry the blank counts the local tally seeds from."""
   from grading_web_ui.web_api.routes import problems as problem_routes
@@ -3274,3 +2997,54 @@ def test_single_problem_endpoint_includes_blank_counts(client, monkeypatch):
   assert payload["total_count"] == 2
   assert payload["ungraded_ai_blank"] == 1
   assert payload["ungraded_likely_nonblank"] == 1
+
+
+def test_handwriting_latency_endpoint_summarizes_recorded_events(client):
+  from grading_web_ui.web_api.services import model_latency
+
+  empty = client.get("/api/ai-settings/latency/handwriting")
+  assert empty.status_code == 200
+  assert empty.json() == {"rows": []}
+
+  for duration in (100, 300):
+    model_latency.record("handwriting", "bifrost", "vision", duration, "success")
+  model_latency.record("handwriting", "bifrost", "vision", 50, "error")
+
+  rows = client.get("/api/ai-settings/latency/handwriting").json()["rows"]
+  assert rows == [{
+    "provider": "bifrost", "model_id": "vision", "server_name": None,
+    "samples": 2, "failures": 1, "p50_ms": 100.0, "p90_ms": 300.0,
+  }]
+
+
+def test_session_import_round_trips_and_ignores_legacy_problem_stats(client):
+  """Old checkpoints carry a problem_stats list; import must accept and ignore it."""
+  session_id = create_test_session(client, "Import Round Trip")
+  seed_submission_with_problem(session_id,
+                               file_hash="hash-import-1",
+                               graded=True,
+                               score=4.0,
+                               feedback="nice work")
+  export_payload = client.get(f"/api/sessions/{session_id}/export").json()
+  export_payload["problem_stats"] = [{
+    "problem_number": 1, "avg_score": 99.0, "num_graded": 1, "num_total": 1,
+  }]
+
+  response = client.post(
+    "/api/sessions/import",
+    files={"file": ("checkpoint.json", json.dumps(export_payload), "application/json")})
+  assert response.status_code == 200, response.text
+  new_session_id = response.json()["session_id"]
+  assert new_session_id != session_id
+  assert response.json()["submissions_imported"] == 1
+
+  with get_db_connection() as conn:
+    legacy_rows = conn.execute(
+      "SELECT COUNT(*) AS count FROM problem_stats WHERE session_id = ?",
+      (new_session_id, )).fetchone()["count"]
+  assert legacy_rows == 0
+
+  stats = client.get(f"/api/sessions/{new_session_id}/stats").json()
+  problem_one = next(ps for ps in stats["problem_stats"] if ps["problem_number"] == 1)
+  assert problem_one["avg_score"] == 4.0
+  assert problem_one["num_graded"] == 1

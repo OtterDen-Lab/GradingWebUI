@@ -71,22 +71,6 @@ class GradingSession:
     self.status = SessionStatus.PREPROCESSING
     self.processing_message = message
 
-  def mark_ready(self) -> None:
-    """
-    Mark session as ready for grading (in-memory).
-    Caller must persist via repository.update().
-    """
-    self.status = SessionStatus.READY
-    self.processing_message = "Ready for grading"
-
-  def mark_error(self, message: str) -> None:
-    """
-    Mark session as error (in-memory).
-    Caller must persist via repository.update().
-    """
-    self.status = SessionStatus.ERROR
-    self.processing_message = message
-
   def get_progress_percentage(self) -> float:
     """Calculate processing progress as percentage."""
     if self.total_exams == 0:

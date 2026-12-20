@@ -61,15 +61,6 @@ class SessionResponse(BaseModel):
   model_config = ConfigDict(from_attributes=True)
 
 
-class SessionStatusUpdate(BaseModel):
-  """Real-time status update for SSE"""
-  session_id: int
-  status: SessionStatus
-  progress: Optional[float] = Field(None, ge=0.0, le=1.0)
-  message: Optional[str] = None
-  current_step: Optional[str] = None
-
-
 class SessionStatusChange(BaseModel):
   """Simple status change for PATCH endpoint (no session_id needed)"""
   status: SessionStatus
@@ -80,29 +71,11 @@ class SessionCloneRequest(BaseModel):
   new_name: str
   clear_scores: bool = False
   clear_default_feedback: bool = False
-  clear_ai_grading_notes: bool = False
 
 
 class SessionCompareExportRequest(BaseModel):
   """Request model for comparing sessions"""
   session_ids: List[int]
-
-
-class SubmissionResponse(BaseModel):
-  """Response model for submission details"""
-  id: int
-  session_id: int
-  document_id: int
-  approximate_name: Optional[str]
-  name_image_data: Optional[str]
-  student_name: Optional[str]
-  display_name: Optional[str]
-  canvas_user_id: Optional[int]
-  suggested_canvas_user_id: Optional[int] = None
-  total_score: Optional[float]
-  graded_at: Optional[datetime]
-
-  model_config = ConfigDict(from_attributes=True)
 
 
 class NameMatchRequest(BaseModel):

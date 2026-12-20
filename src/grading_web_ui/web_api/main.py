@@ -122,7 +122,7 @@ from .database import init_database, get_db_connection
 from .services.quiz_encryption import install_quizgenerator_key_provider
 from .services.runtime_metrics import RuntimeMetrics
 from .startup_config import validate_startup_configuration
-from .routes import sessions, problems, uploads, canvas, canvas_credentials, matching, finalize, ai_grader, feedback_tags, auth, assignments, ai_settings, analysis, session_comparison
+from .routes import sessions, problems, uploads, canvas, canvas_credentials, matching, finalize, feedback_tags, auth, assignments, ai_settings, analysis, session_comparison
 from .auth import require_instructor
 
 
@@ -266,7 +266,6 @@ app.include_router(canvas.router,         prefix="/api/canvas",         tags=["c
 app.include_router(canvas_credentials.router, prefix="/api/canvas/credentials", tags=["canvas credentials"])
 app.include_router(matching.router,       prefix="/api/matching",       tags=["matching"])
 app.include_router(finalize.router,       prefix="/api/finalize",       tags=["finalize"])
-app.include_router(ai_grader.router,      prefix="/api/ai-grader",      tags=["ai-grader"])
 app.include_router(feedback_tags.router,  prefix="/api/feedback-tags",  tags=["feedback-tags"])
 app.include_router(analysis.router,       prefix="/api/analysis",       tags=["analysis"])
 app.include_router(session_comparison.router, prefix="/api/session-comparison", tags=["session-comparison"])

@@ -116,36 +116,6 @@ class UserRepository(BaseRepository[User]):
         "SELECT * FROM users ORDER BY created_at DESC"
       )
 
-  def list_active(self) -> List[User]:
-    """
-    List all active users.
-
-    Returns:
-      List of active users ordered by username
-    """
-    with self._get_connection() as conn:
-      return self._execute_and_fetch_all(
-        conn,
-        "SELECT * FROM users WHERE is_active = 1 ORDER BY username"
-      )
-
-  def list_by_role(self, role: str) -> List[User]:
-    """
-    List all active users with specific role.
-
-    Args:
-      role: User role ('instructor' or 'ta')
-
-    Returns:
-      List of active users with the specified role
-    """
-    with self._get_connection() as conn:
-      return self._execute_and_fetch_all(
-        conn,
-        "SELECT * FROM users WHERE role = ? AND is_active = 1 ORDER BY username",
-        (role,)
-      )
-
   def update_password(self, user_id: int, password_hash: str):
     """
     Update user password.
@@ -172,19 +142,5 @@ class UserRepository(BaseRepository[User]):
       cursor = conn.cursor()
       cursor.execute(
         "UPDATE users SET is_active = 0 WHERE id = ?",
-        (user_id,)
-      )
-
-  def reactivate(self, user_id: int):
-    """
-    Reactivate previously deactivated user.
-
-    Args:
-      user_id: User primary key
-    """
-    with self._get_connection() as conn:
-      cursor = conn.cursor()
-      cursor.execute(
-        "UPDATE users SET is_active = 1 WHERE id = ?",
         (user_id,)
       )

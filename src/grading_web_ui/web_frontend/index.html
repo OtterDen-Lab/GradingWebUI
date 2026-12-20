@@ -215,10 +215,6 @@
             <input type="checkbox" id="clone-clear-default-feedback">
             <span>Default feedback</span>
           </label>
-          <label style="display: flex; align-items: center; gap: 8px;">
-            <input type="checkbox" id="clone-clear-ai-notes">
-            <span>AI grading notes</span>
-          </label>
         </div>
 
         <div style="display: flex; gap: 10px; justify-content: flex-end;">
@@ -254,174 +250,6 @@
       </form>
     </div>
   </div>
-
-    <!-- Autograding Mode Modal -->
-    <div id="autograding-mode-modal" class="instructor-only" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
-        <div style="background: white; border-radius: 8px; padding: 24px; max-width: 520px; width: 90%; max-height: 90vh; overflow-y: auto;">
-            <h2 style="margin-top: 0;">Autograding Mode</h2>
-            <p style="color: var(--gray-700); margin-bottom: 15px;">
-                Choose how you want to run autograding for this problem.
-            </p>
-            <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px;">
-                <label style="display: flex; gap: 10px; cursor: pointer;">
-                    <input type="radio" name="autograding-mode" value="text-rubric" checked>
-                    <div>
-                        <strong>Text extraction + rubric</strong>
-                        <div style="color: var(--gray-600); font-size: 13px;">
-                            Extract question text, build/verify a rubric, then grade all answers.
-                        </div>
-                    </div>
-                </label>
-                <label style="display: flex; gap: 10px; cursor: pointer;">
-                    <input type="radio" name="autograding-mode" value="image-only">
-                    <div>
-                        <strong>Image-only grading</strong>
-                        <div style="color: var(--gray-600); font-size: 13px;">
-                            Grade using the question image only (no text extraction).
-                        </div>
-                    </div>
-                </label>
-            </div>
-            <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                <button id="autograding-mode-cancel-btn" class="btn">Cancel</button>
-                <button id="autograding-mode-continue-btn" class="btn btn-primary">Continue</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Autograding Image Settings Modal -->
-    <div id="autograding-image-modal" class="instructor-only" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
-        <div style="background: white; border-radius: 8px; padding: 24px; max-width: 520px; width: 90%; max-height: 90vh; overflow-y: auto;">
-            <h2 style="margin-top: 0;">Image-only Settings</h2>
-            <p style="color: var(--gray-700); margin-bottom: 15px;">
-                Configure how batches are sent for image-based grading.
-            </p>
-            <div style="display: flex; flex-direction: column; gap: 16px; margin-bottom: 20px;">
-                <label style="display: flex; flex-direction: column; gap: 6px;">
-                    <strong>Batch size</strong>
-                    <select id="autograding-image-batch-size" style="padding: 8px; border-radius: 4px; border: 1px solid var(--gray-300);">
-                        <option value="1">1 submission at a time</option>
-                        <option value="2">2 submissions</option>
-                        <option value="5">5 submissions</option>
-                        <option value="10">10 submissions</option>
-                        <option value="all">All submissions</option>
-                    </select>
-                </label>
-                <label style="display: flex; flex-direction: column; gap: 6px;">
-                    <strong>Image quality</strong>
-                    <select id="autograding-image-quality" style="padding: 8px; border-radius: 4px; border: 1px solid var(--gray-300);">
-                        <option value="low">Low (fast)</option>
-                        <option value="medium" selected>Medium</option>
-                        <option value="high">High (slow)</option>
-                    </select>
-                </label>
-                <label style="display: flex; align-items: center; gap: 10px;">
-                    <input type="checkbox" id="autograding-image-include-answer">
-                    <span>Include auto-generated answer (if available)</span>
-                </label>
-                <label style="display: flex; align-items: center; gap: 10px;">
-                    <input type="checkbox" id="autograding-image-include-feedback">
-                    <span>Include default feedback (if available)</span>
-                </label>
-                <label style="display: flex; align-items: center; gap: 10px;">
-                    <input type="checkbox" id="autograding-image-auto-accept">
-                    <span>Auto-accept AI scores</span>
-                </label>
-            </div>
-            <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                <button id="autograding-image-cancel-btn" class="btn">Cancel</button>
-                <button id="autograding-image-dry-run-btn" class="btn">Dry Run</button>
-                <button id="autograding-image-start-btn" class="btn btn-primary">Start Autograding</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Autograding Modal -->
-    <div id="autograding-modal" class="instructor-only" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
-        <div style="background: white; border-radius: 8px; padding: 30px; max-width: 800px; width: 90%; max-height: 90vh; overflow-y: auto;">
-            <h2 style="margin-top: 0;">Autograding Setup</h2>
-
-            <div id="autograding-extract-phase" style="display: none;">
-                <p style="color: var(--gray-700); margin-bottom: 20px;">
-                    Extracting question text from problem image...
-                </p>
-                <div class="progress-bar" style="height: 8px;">
-                    <div style="width: 100%; height: 100%; background: var(--primary-color); animation: pulse 1.5s infinite;"></div>
-                </div>
-            </div>
-
-            <div id="autograding-verify-phase" style="display: none;">
-                <p style="color: var(--gray-700); margin-bottom: 15px;">
-                    Please verify the extracted question text. Make any necessary corrections before proceeding.
-                </p>
-
-                <label style="display: block; margin-bottom: 20px;">
-                    <strong>Extracted Question:</strong>
-                    <textarea id="autograding-question-text" rows="10" style="width: 100%; padding: 10px; font-family: inherit; border: 1px solid var(--gray-300); border-radius: 4px; margin-top: 5px;"></textarea>
-                </label>
-
-                <div style="background: #f0fdf4; padding: 15px; border-radius: 6px; margin-bottom: 20px; border: 1px solid #86efac;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                        <strong style="color: var(--gray-800);">📋 Grading Rubric (Optional)</strong>
-                        <button id="generate-rubric-btn" class="btn btn-small" style="font-size: 13px; padding: 5px 12px;">Generate with AI</button>
-                    </div>
-                    <div id="rubric-loading" style="display: none; padding: 10px; text-align: center; color: var(--gray-600);">
-                        <div style="animation: pulse 1.5s infinite;">Generating rubric from your graded examples...</div>
-                    </div>
-                    <div id="rubric-table-container" style="margin-top: 10px; display: none;">
-                        <table style="width: 100%; border-collapse: collapse; background: white;">
-                            <thead>
-                                <tr style="background: var(--gray-100);">
-                                    <th style="padding: 8px; text-align: left; border: 1px solid var(--gray-300); width: 80px;">Points</th>
-                                    <th style="padding: 8px; text-align: left; border: 1px solid var(--gray-300);">Description</th>
-                                    <th style="padding: 8px; text-align: center; border: 1px solid var(--gray-300); width: 60px;">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody id="rubric-table-body"></tbody>
-                        </table>
-                        <button id="add-rubric-row-btn" class="btn btn-small" style="margin-top: 10px; font-size: 13px; padding: 5px 12px;">+ Add Row</button>
-                    </div>
-                    <div id="rubric-placeholder" style="padding: 20px; text-align: center; color: var(--gray-600); border: 2px dashed var(--gray-300); border-radius: 4px; margin-top: 10px;">
-                        Click "Generate with AI" to create a rubric based on your manually graded examples
-                    </div>
-                    <small style="color: var(--gray-600); display: block; margin-top: 5px;">
-                        ℹ️ The rubric will be used to grade all student answers consistently. AI can generate one based on 3-5 manually graded examples.
-                    </small>
-                </div>
-
-                <div style="background: #eff6ff; padding: 15px; border-radius: 6px; margin-bottom: 20px;">
-                    <p style="margin: 0; font-size: 14px; color: var(--gray-700);">
-                        <strong>ℹ️ How Autograding Works:</strong><br>
-                        1. This question and rubric will be used for all submissions of this problem<br>
-                        2. Each student's handwritten answer will be extracted<br>
-                        3. AI will grade each answer using the rubric and suggest a score<br>
-                        4. You'll review and approve AI suggestions before finalizing
-                    </p>
-                </div>
-
-                <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                    <button id="autograding-cancel-btn" class="btn">Cancel</button>
-                    <button id="autograding-confirm-btn" class="btn btn-primary">Start Autograding</button>
-                </div>
-            </div>
-
-            <div id="autograding-progress-phase" style="display: none;">
-                <p style="color: var(--gray-700); margin-bottom: 15px;">
-                    Autograding in progress... This may take a few minutes depending on the number of submissions.
-                </p>
-
-                <div id="autograding-progress-message" style="margin: 10px 0; font-size: 14px; color: var(--gray-700);"></div>
-
-                <div class="progress-bar" style="height: 20px; margin-bottom: 10px;">
-                    <div id="autograding-progress-bar" class="progress-bar-fill"></div>
-                </div>
-
-                <div style="text-align: center; margin-top: 15px;">
-                    <small style="color: var(--gray-600);">Processing <span id="autograding-current">0</span> of <span id="autograding-total">0</span> submissions</small>
-                </div>
-            </div>
-        </div>
-    </div>
 
     <div class="container">
         <header>
@@ -462,7 +290,7 @@
 
             <section id="ai-settings-section" class="section">
                 <h2>AI Model Settings</h2>
-                <p style="color: var(--gray-700);">Choose the Bifrost model used for handwriting transcription, scanning, and autograding.</p>
+                <p style="color: var(--gray-700);">Choose the Bifrost model used for handwriting transcription and scanning.</p>
                 <div id="ai-settings-error" style="display:none; color: var(--danger-color);"></div>
                 <div id="ai-settings-form"></div>
                 <div style="display:flex; gap:10px; margin-top:18px;">
@@ -470,6 +298,7 @@
                     <button id="save-system-ai-settings" class="btn btn-secondary instructor-only">Save System Default</button>
                     <button id="cancel-ai-settings" class="btn">Back</button>
                 </div>
+                <div id="handwriting-latency-panel" class="instructor-only" style="margin-top:28px; max-width:620px; background:var(--gray-100); border-radius:8px; padding:16px;"></div>
             </section>
 
             <section id="canvas-settings-section" class="section">
@@ -690,7 +519,6 @@
                             <button id="show-context-btn" class="btn btn-secondary">Show in Context</button>
                         </div>
                         <div style="display: flex; gap: 10px; margin-bottom: 5px; flex-wrap: wrap;">
-                            <button id="start-autograde-btn" class="btn btn-success instructor-only">Start Autograding</button>
                             <button id="manual-qr-btn" class="btn btn-warning">Manual QR Code</button>
                         </div>
                         <div style="margin: 14px 0 5px; padding-top: 12px; border-top: 1px solid var(--gray-200);">
@@ -725,17 +553,6 @@
                             </div>
                             <div id="default-feedback-display" class="default-feedback-display">
                                 <span class="default-feedback-placeholder">No default feedback set. Click "Edit" to add feedback rules.</span>
-                            </div>
-                        </div>
-
-                        <!-- AI Grading Notes Section -->
-                        <div id="ai-grading-notes-container" class="default-feedback-container" style="display: none;">
-                            <div class="default-feedback-header">
-                                <strong>AI Grading Notes:</strong>
-                                <button id="edit-ai-grading-notes-btn" class="btn btn-small">Edit</button>
-                            </div>
-                            <div id="ai-grading-notes-display" class="default-feedback-display">
-                                <span class="default-feedback-placeholder">No AI grading notes set.</span>
                             </div>
                         </div>
 
@@ -795,7 +612,6 @@
 
                 <div style="display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap;">
                     <button id="continue-grading-btn" class="btn btn-primary">← Continue Grading</button>
-                    <button id="run-autograde-all-btn" class="btn btn-primary instructor-only">Run AI on All Problems</button>
                     <button id="review-grades-stats-btn" class="btn btn-secondary">Review Graded Problems</button>
                     <button id="upload-more-stats-btn" class="btn btn-secondary instructor-only">+ Upload More Exams</button>
                     <button id="finalize-btn" class="btn btn-success instructor-only">Finalize & Upload to Canvas</button>
@@ -941,28 +757,6 @@
                 <button id="cancel-default-feedback-btn" class="btn">Cancel</button>
                 <button id="clear-default-feedback-btn" class="btn btn-danger">Clear</button>
                 <button id="save-default-feedback-btn" class="btn btn-primary">Save</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Edit AI Grading Notes Dialog -->
-    <div id="edit-ai-grading-notes-dialog" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
-        <div class="dialog-content" style="background: white; border-radius: 8px; padding: 30px; max-width: 600px; width: 90%;">
-            <h2 class="dialog-header" style="margin-top: 0; cursor: move; user-select: none;">Edit AI Grading Notes</h2>
-            <p style="color: var(--gray-700); margin-bottom: 20px;">
-                Add extra grading instructions for this problem (e.g., order doesn't matter).
-            </p>
-
-            <label style="display: block; margin-bottom: 20px;">
-                <strong>AI Grading Notes:</strong>
-                <textarea id="ai-grading-notes-text" rows="5" maxlength="2000" placeholder="e.g., Order of cache contents does not matter." style="display: block; width: 100%; padding: 8px; margin-top: 5px; border: 1px solid var(--gray-300); border-radius: 4px; resize: vertical;"></textarea>
-                <small style="color: var(--gray-600);">These notes are sent with AI autograding requests.</small>
-            </label>
-
-            <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                <button id="cancel-ai-grading-notes-btn" class="btn">Cancel</button>
-                <button id="clear-ai-grading-notes-btn" class="btn btn-danger">Clear</button>
-                <button id="save-ai-grading-notes-btn" class="btn btn-primary">Save</button>
             </div>
         </div>
     </div>
@@ -1286,11 +1080,14 @@
     <script src="/js/session_assignments.js"></script>
     <script src="/js/matching.js"></script>
     <script src="/js/feedback_format.js"></script>
-    <script src="/js/grading.js"></script>
-    <script src="/js/rubric-table.js"></script>
+    <script src="/js/grading_core.js"></script>
+    <script src="/js/grading_subjective.js"></script>
+    <script src="/js/grading_stats.js"></script>
+    <script src="/js/grading_finalize.js"></script>
+    <script src="/js/grading_handwriting.js"></script>
+    <script src="/js/grading_answers.js"></script>
     <script src="/js/review.js"></script>
     <script src="/js/feedback_tags.js"></script>
     <script src="/js/default_feedback.js"></script>
-    <script src="/js/ai_grading_notes.js"></script>
 </body>
 </html>

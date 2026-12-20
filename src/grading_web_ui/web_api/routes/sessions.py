@@ -1,7 +1,7 @@
 """
 Session management endpoints.
 """
-from fastapi import APIRouter, HTTPException, Response, UploadFile, File, Depends, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Request
 from fastapi.responses import StreamingResponse
 from typing import List, Optional
 import json
@@ -14,7 +14,7 @@ import base64
 import fitz
 from pathlib import Path
 from ..services.qr_scanner import QRScanner, qr_matches_problem_number
-from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS
+from ..services.exam_processor import PRESCAN_DPI_STEPS
 from ..services.quiz_encryption import (
   set_runtime_encryption_key,
   get_question_qrcode_class,
@@ -30,7 +30,6 @@ from ..models import (
   SessionResponse,
   SessionStatsResponse,
   ProblemStatsResponse,
-  SessionStatusUpdate,
   SessionStatusChange,
   SessionCloneRequest,
   SessionCompareExportRequest,
@@ -40,11 +39,10 @@ from ..models import (
 )
 from ..repositories import (SessionRepository, SubmissionRepository,
                             ProblemRepository, ProblemMetadataRepository,
-                            FeedbackTagRepository, ProblemStatsRepository,
+                            FeedbackTagRepository,
                             SubjectiveTriageRepository, with_transaction)
 from ..domain.common import SessionStatus as DomainSessionStatus
 from ..domain.session import GradingSession
-from ..database import update_problem_stats
 from lms_interface.canvas_interface import CanvasInterface
 from ..services.canvas_credentials import (
   canvas_error_message,
@@ -968,9 +966,6 @@ async def delete_submission(
                                    total=len(remaining_submissions),
                                    processed=len(remaining_submissions),
                                    matched=matched_count)
-    repos.problem_stats.delete_by_session(session_id)
-
-  update_problem_stats(session_id)
 
   return {
     "status": "deleted",
@@ -1487,8 +1482,6 @@ async def finalize_subjective_scores(
         "count": updated_rows
       })
 
-  update_problem_stats(session_id)
-
   updated_counts = problem_repo.get_counts_for_problem_number(
     session_id, request.problem_number
   )
@@ -1545,8 +1538,6 @@ async def reopen_subjective_scores(
   with with_transaction() as repos:
     reopened_count = repos.problems.bulk_ungrade(finalized_problem_ids)
 
-  update_problem_stats(session_id)
-
   counts = problem_repo.get_counts_for_problem_number(session_id, request.problem_number)
   triaged_count = triage_repo.count_ungraded_for_problem_number(
     session_id, request.problem_number
@@ -1586,7 +1577,6 @@ async def clear_problem_grades(
   cleared_count = problem_repo.clear_grades_for_problem_number(
     session_id, problem_number
   )
-  update_problem_stats(session_id)
 
   counts = problem_repo.get_counts_for_problem_number(session_id, problem_number)
   return {
@@ -1615,34 +1605,6 @@ async def get_default_feedback(
   return {
     "default_feedback": feedback,
     "default_feedback_threshold": threshold if threshold is not None else 100.0
-  }
-
-
-@router.get("/{session_id}/ai-grading-notes/{problem_number}")
-async def get_ai_grading_notes(
-  session_id: int,
-  problem_number: int,
-  current_user: dict = Depends(require_session_access())
-):
-  """Get AI grading notes for a problem (requires session access)"""
-  metadata_repo = ProblemMetadataRepository()
-  notes = metadata_repo.get_ai_grading_notes(session_id, problem_number)
-  return {"ai_grading_notes": notes}
-
-
-@router.put("/{session_id}/ai-grading-notes")
-async def update_ai_grading_notes(
-  session_id: int,
-  problem_number: int,
-  ai_grading_notes: str = None,
-  current_user: dict = Depends(require_instructor)
-):
-  """Update AI grading notes (instructor only)"""
-  metadata_repo = ProblemMetadataRepository()
-  notes = ai_grading_notes or ""
-  metadata_repo.upsert_ai_grading_notes(session_id, problem_number, notes)
-  return {
-    "ai_grading_notes": notes
   }
 
 
@@ -1835,7 +1797,6 @@ async def clone_session(
       created_session.id,
       source_metadata,
       clear_default_feedback=request.clear_default_feedback,
-      clear_ai_grading_notes=request.clear_ai_grading_notes,
     )
 
     source_tags = repos.feedback_tags.get_by_session(session_id)
@@ -1863,7 +1824,6 @@ async def export_session(
   problem_repo = ProblemRepository()
   metadata_repo = ProblemMetadataRepository()
   feedback_tag_repo = FeedbackTagRepository()
-  problem_stats_repo = ProblemStatsRepository()
 
   # Get session metadata
   session = session_repo.get_by_id(session_id)
@@ -1896,7 +1856,6 @@ async def export_session(
       sub_dict["problems"].append(problem_dict)
     submissions.append(sub_dict)
 
-  problem_stats = problem_stats_repo.list_by_session(session_id)
   problem_metadata = metadata_rows
   feedback_tags = [asdict(tag) for tag in feedback_tag_repo.get_by_session(session_id)]
 
@@ -1906,7 +1865,6 @@ async def export_session(
     "exported_at": datetime.now().isoformat(),
     "session": session_data,
     "submissions": submissions,
-    "problem_stats": problem_stats,
     "problem_metadata": problem_metadata,
     "feedback_tags": feedback_tags
   }
@@ -2040,7 +1998,7 @@ async def import_session(
 
     session_data = import_data["session"]
     submissions = import_data["submissions"]
-    problem_stats = import_data.get("problem_stats", [])
+    # problem_stats in older exports is ignored; stats are computed live.
     problem_metadata = import_data.get("problem_metadata", [])
     feedback_tags = import_data.get("feedback_tags", [])
 
@@ -2119,7 +2077,6 @@ async def import_session(
         if problems_to_create:
           repos.problems.bulk_create(problems_to_create)
 
-      repos.problem_stats.bulk_insert_for_session(new_session_id, problem_stats)
       repos.metadata.bulk_insert_for_session(new_session_id, problem_metadata)
       repos.feedback_tags.bulk_insert_for_session(new_session_id, feedback_tags)
 

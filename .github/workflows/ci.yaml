@@ -28,6 +28,14 @@ jobs:
       - name: Run tests
         run: uv run pytest -q
 
+      - name: Run frontend tests
+        run: |
+          for test in tests/frontend/test_*.js; do
+            echo "::group::$test"
+            node "$test"
+            echo "::endgroup::"
+          done
+
       - name: Run dependency audit (report-only)
         # Keep security findings visible in the workflow without preventing a
         # release. Triage findings for reachability and record any accepted

@@ -374,6 +374,8 @@ def create_schema(cursor):
 
   # Problem statistics (computed view)
   cursor.execute("""
+        -- Deprecated: no longer written or read; statistics are computed
+        -- live from problems. Kept so existing databases need no migration.
         CREATE TABLE problem_stats (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id INTEGER NOT NULL,
@@ -1459,60 +1461,3 @@ def migrate_to_v37(cursor):
     cursor.execute(
       "ALTER TABLE user_canvas_credentials ADD COLUMN verified_at TIMESTAMP")
 
-
-def update_problem_stats(session_id: int):
-  """Update computed statistics for a session"""
-  with get_db_connection() as conn:
-    cursor = conn.cursor()
-
-    # Get all problem numbers for this session
-    cursor.execute(
-      """
-            SELECT DISTINCT problem_number
-            FROM problems
-            WHERE session_id = ?
-        """, (session_id, ))
-
-    problem_numbers = [row[0] for row in cursor.fetchall()]
-
-    for problem_num in problem_numbers:
-      # Calculate statistics
-      cursor.execute(
-        """
-                SELECT
-                    AVG(score) as avg_score,
-                    MIN(score) as min_score,
-                    MAX(score) as max_score,
-                    SUM(CASE WHEN graded = 1 THEN 1 ELSE 0 END) as num_graded,
-                    COUNT(*) as num_total
-                FROM problems
-                WHERE session_id = ? AND problem_number = ? AND graded = 1
-            """, (session_id, problem_num))
-
-      row = cursor.fetchone()
-      avg_score, min_score, max_score, num_graded, num_total_graded = row[
-        0], row[1], row[2], row[3], row[4]
-
-      # Get total count (including ungraded)
-      cursor.execute(
-        """
-                SELECT COUNT(*) FROM problems
-                WHERE session_id = ? AND problem_number = ?
-            """, (session_id, problem_num))
-      num_total = cursor.fetchone()[0]
-
-      # Upsert statistics
-      cursor.execute(
-        """
-                INSERT INTO problem_stats (session_id, problem_number, avg_score, min_score, max_score, num_graded, num_total)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(session_id, problem_number)
-                DO UPDATE SET
-                    avg_score = excluded.avg_score,
-                    min_score = excluded.min_score,
-                    max_score = excluded.max_score,
-                    num_graded = excluded.num_graded,
-                    num_total = excluded.num_total,
-                    updated_at = CURRENT_TIMESTAMP
-            """, (session_id, problem_num, avg_score, min_score, max_score,
-                  num_graded, num_total))
