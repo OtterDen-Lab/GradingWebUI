@@ -18,7 +18,7 @@ from ..repositories import (SessionRepository, SubmissionRepository,
                             ProblemRepository, ProblemMetadataRepository)
 from ..domain.common import SessionStatus
 from ..services.finalizer import FinalizationService
-from ..services.canvas_credentials import configured_canvas_url
+from ..services.canvas_credentials import canvas_error_message, configured_canvas_url
 from .. import sse
 from ..auth import require_instructor, require_session_access
 from .. import workflow_locks
@@ -322,14 +322,16 @@ async def run_finalization(session_id: int, stream_id: str,
     log.error(f"Finalization failed for session {session_id}: {e}",
               exc_info=True)
 
+    error_text = canvas_error_message(e)
+
     # Send error event
     await sse.send_event(stream_id, "error", {
-      "error": str(e),
-      "message": f"Finalization failed: {str(e)}"
+      "error": error_text,
+      "message": f"Finalization failed: {error_text}"
     })
 
     # Update session to error state
     session_repo = SessionRepository()
-    session_repo.update_status(session_id, SessionStatus.ERROR, f"Finalization failed: {str(e)}")
+    session_repo.update_status(session_id, SessionStatus.ERROR, f"Finalization failed: {error_text}")
   finally:
     workflow_locks.release("finalize", session_id)

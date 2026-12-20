@@ -46,7 +46,12 @@ from ..domain.common import SessionStatus as DomainSessionStatus
 from ..domain.session import GradingSession
 from ..database import update_problem_stats
 from lms_interface.canvas_interface import CanvasInterface
-from ..services.canvas_credentials import create_canvas_interface, configured_canvas_url
+from ..services.canvas_credentials import (
+  canvas_error_message,
+  canvas_key_problem,
+  configured_canvas_url,
+  create_canvas_interface,
+)
 from ..auth import get_current_user, require_instructor, require_session_access
 import os
 
@@ -239,7 +244,7 @@ def _cached_canvas_section_lookup(session_id: int,
     live_students = _load_canvas_students_with_sections(session_id, session, user_id)
   except Exception as exc:
     metadata = session_repo.get_metadata(session_id) or {}
-    metadata["canvas_roster_error"] = str(exc)
+    metadata["canvas_roster_error"] = canvas_error_message(exc)
     session_repo.update_metadata(session_id, metadata)
     return {}, []
 
@@ -1092,6 +1097,9 @@ async def get_canvas_info(
     log.warning("Canvas target validation failed for session %s: %s",
                 session_id, exc, exc_info=True)
     if (session.metadata or {}).get("canvas_target_url") == configured_canvas_url():
+      problem = canvas_key_problem(exc)
+      if problem:
+        raise HTTPException(status_code=problem.status_code, detail=problem.message) from exc
       raise HTTPException(status_code=502, detail=(
         "Could not access this Canvas target. Check that your Canvas API key is correct and has access to the course and assignment."
       )) from exc
@@ -1167,6 +1175,9 @@ async def update_canvas_config(
   except Exception as exc:
     log.warning("Canvas target update failed for session %s: %s",
                 session_id, exc, exc_info=True)
+    problem = canvas_key_problem(exc)
+    if problem:
+      raise HTTPException(status_code=problem.status_code, detail=problem.message) from exc
     environment = "production" if use_prod else "development"
     raise HTTPException(
       status_code=502,

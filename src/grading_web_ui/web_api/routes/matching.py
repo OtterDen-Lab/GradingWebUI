@@ -15,7 +15,10 @@ from ..models import NameMatchRequest, NameUnmatchRequest
 from ..database import get_db_connection
 from ..repositories import SessionRepository, SubmissionRepository
 from ..auth import require_session_access
-from ..services.canvas_credentials import create_canvas_interface
+from ..services.canvas_credentials import (
+  canvas_key_problem,
+  create_canvas_interface,
+)
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -186,6 +189,10 @@ def _load_canvas_students_with_fallback(session_id: int,
         "name": f"Student {s['user_id']}",
         "section": s.get("section")
       } for s in cached_students]
+    problem = canvas_key_problem(exc)
+    if problem:
+      log.warning("Canvas roster unavailable for session %s: %s", session_id, exc)
+      raise HTTPException(status_code=problem.status_code, detail=problem.message) from exc
     log.exception("Canvas matching roster unavailable for session %s; no cached roster", session_id)
     raise HTTPException(
       status_code=503,

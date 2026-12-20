@@ -1,5 +1,6 @@
 """Endpoints for a user to manage their own Canvas API keys."""
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from ..auth import get_current_user
@@ -9,6 +10,7 @@ from ..services.canvas_credentials import (
   get_credential_status,
   save_credential,
   configured_canvas_url,
+  verify_credential,
 )
 
 router = APIRouter()
@@ -23,6 +25,17 @@ class CanvasCredentialRequest(BaseModel):
 async def get_canvas_credentials(current_user: dict = Depends(get_current_user)):
   return {"credentials": get_credential_status(current_user["user_id"]),
           "canvas_url": configured_canvas_url()}
+
+
+@router.get("/verify")
+async def verify_canvas_credentials(current_user: dict = Depends(get_current_user)):
+  """Test the logged-in user's saved key against Canvas.
+
+  Reports which grader account was checked and, when the key works, which
+  Canvas user it belongs to, so a key saved under the wrong account is obvious.
+  """
+  result = await run_in_threadpool(verify_credential, current_user["user_id"])
+  return {"username": current_user["username"], **result}
 
 
 @router.put("")

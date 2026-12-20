@@ -3616,8 +3616,13 @@ async function refreshStatsSectionsFromCanvas() {
     try {
         const response = await fetch(`${API_BASE}/matching/${currentSession.id}/students?reveal_names=false`);
         if (!response.ok) {
-            const message = await response.text();
-            throw new Error(message || 'Failed to refresh section roster');
+            let message = '';
+            try {
+                message = (await response.json()).detail || '';
+            } catch {
+                // Fall back to the generic message below.
+            }
+            throw new Error(message || `Failed to refresh section roster (HTTP ${response.status})`);
         }
 
         statsLoadedSessionId = null;

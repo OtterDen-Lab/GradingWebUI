@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Depends
 import os
 
 from ..auth import get_current_user
-from ..services.canvas_credentials import CanvasCredentialsError, create_canvas_interface
+from ..services.canvas_credentials import canvas_key_problem, create_canvas_interface
 
 router = APIRouter()
 
@@ -57,9 +57,10 @@ async def list_courses(use_prod: bool = False,
 
     return {"courses": course_list, "canvas_url": canvas_interface.canvas_url}
 
-  except CanvasCredentialsError as e:
-    raise HTTPException(status_code=422, detail=str(e)) from e
   except Exception as e:
+    problem = canvas_key_problem(e)
+    if problem:
+      raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     raise HTTPException(status_code=500,
                         detail=f"Failed to fetch courses: {str(e)}")
 
@@ -100,9 +101,10 @@ async def list_assignments(course_id: int, use_prod: bool = False,
       f"Found {len(assignment_list)} assignments for course {course_id}")
     return {"assignments": assignment_list}
 
-  except CanvasCredentialsError as e:
-    raise HTTPException(status_code=422, detail=str(e)) from e
   except Exception as e:
+    problem = canvas_key_problem(e)
+    if problem:
+      raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     log.error(f"Failed to fetch assignments: {e}", exc_info=True)
     raise HTTPException(status_code=500,
                         detail=f"Failed to fetch assignments: {str(e)}")
@@ -137,12 +139,13 @@ async def get_course_info(course_id: int,
       "environment": "configured",
     }
 
-  except CanvasCredentialsError as e:
-    raise HTTPException(status_code=422, detail=str(e)) from e
   except ImportError as e:
     raise HTTPException(status_code=500,
                         detail=f"Canvas interface not available: {str(e)}")
   except Exception as e:
+    problem = canvas_key_problem(e)
+    if problem:
+      raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     raise HTTPException(status_code=404, detail=f"Course not found: {str(e)}")
 
 
@@ -178,13 +181,14 @@ async def get_assignment_info(course_id: int, assignment_id: int,
       "environment": "configured",
     }
 
-  except CanvasCredentialsError as e:
-    raise HTTPException(status_code=422, detail=str(e)) from e
   except ImportError as e:
     raise HTTPException(status_code=500,
                         detail=f"Canvas interface not available: {str(e)}")
   except HTTPException:
     raise
   except Exception as e:
+    problem = canvas_key_problem(e)
+    if problem:
+      raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     raise HTTPException(status_code=404,
                         detail=f"Error fetching assignment: {str(e)}")

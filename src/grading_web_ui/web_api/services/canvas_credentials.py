@@ -105,3 +105,124 @@ def configured_canvas_url() -> str:
   if not url:
     raise CanvasCredentialsError("Canvas URL is not configured on the server (CANVAS_API_URL).")
   return url
+
+
+# --- Canvas key verification and error classification -----------------------
+
+CANVAS_VERIFY_TIMEOUT_SECONDS = 10
+
+KEY_MISSING = "missing"
+KEY_REJECTED = "rejected"
+KEY_NO_ACCESS = "no_access"
+CANVAS_UNREACHABLE = "unreachable"
+CANVAS_ERROR = "error"
+
+_KEY_SETTINGS_HINT = "Open the Canvas button in the header to update it."
+
+
+@dataclass
+class CanvasProblem:
+  """A user-facing explanation of why a Canvas call failed."""
+  kind: str
+  message: str
+  status_code: int
+
+
+def _api_base(canvas_url: str) -> str:
+  url = canvas_url.rstrip("/")
+  return url if url.endswith("/api/v1") else f"{url}/api/v1"
+
+
+def describe_canvas_error(exc: BaseException) -> CanvasProblem:
+  """Classify a Canvas failure so the UI can say what is actually wrong.
+
+  Distinguishes a missing key, a key Canvas rejects (expired, rotated or
+  revoked), a key that works but lacks access, and Canvas being unreachable.
+  """
+  import requests
+  from canvasapi import exceptions as canvas_exc
+
+  if isinstance(exc, CanvasCredentialsError):
+    return CanvasProblem(KEY_MISSING, f"{exc} {_KEY_SETTINGS_HINT}", 422)
+  if isinstance(exc, canvas_exc.InvalidAccessToken):
+    return CanvasProblem(
+      KEY_REJECTED,
+      "Canvas rejected your saved API key. It may have expired or been "
+      f"rotated. Generate a new key in Canvas and save it here. {_KEY_SETTINGS_HINT}",
+      422)
+  if isinstance(exc, canvas_exc.RateLimitExceeded):
+    return CanvasProblem(
+      CANVAS_ERROR, "Canvas rate limit exceeded. Wait a minute and retry.", 503)
+  if isinstance(exc, (canvas_exc.Unauthorized, canvas_exc.Forbidden)):
+    return CanvasProblem(
+      KEY_NO_ACCESS,
+      "Your Canvas API key works, but it cannot access this course or "
+      "assignment. Check that the key belongs to an account enrolled as a "
+      "teacher in the course.",
+      403)
+  if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+    return CanvasProblem(
+      CANVAS_UNREACHABLE,
+      "Could not reach Canvas from the grading server. Check Canvas "
+      "connectivity and retry.",
+      503)
+  return CanvasProblem(CANVAS_ERROR, f"Canvas request failed: {exc}", 502)
+
+
+def verify_credential(user_id: int) -> dict:
+  """Check the user's saved key against Canvas with a single lightweight call.
+
+  Returns a dict with ``ok`` plus either the Canvas identity behind the key or
+  a classified problem. Never raises for Canvas or credential failures.
+  """
+  import requests
+
+  try:
+    api_key = _get_api_key(user_id, "production")
+    canvas_url = configured_canvas_url()
+    response = requests.get(
+      f"{_api_base(canvas_url)}/users/self",
+      headers={"Authorization": f"Bearer {api_key}"},
+      timeout=CANVAS_VERIFY_TIMEOUT_SECONDS,
+    )
+  except Exception as exc:
+    problem = describe_canvas_error(exc)
+    return {"ok": False, "problem": problem.kind, "message": problem.message}
+
+  if response.status_code == 200:
+    try:
+      body = response.json()
+    except ValueError:
+      body = {}
+    return {
+      "ok": True,
+      "canvas_user": {
+        "id": body.get("id"),
+        "name": body.get("name"),
+        "login_id": body.get("login_id"),
+      },
+    }
+  if response.status_code == 401:
+    from canvasapi.exceptions import InvalidAccessToken
+    problem = describe_canvas_error(InvalidAccessToken("401"))
+  else:
+    problem = CanvasProblem(
+      CANVAS_ERROR,
+      f"Canvas returned HTTP {response.status_code} while checking your key.",
+      502)
+  return {"ok": False, "problem": problem.kind, "message": problem.message}
+
+
+KEY_PROBLEMS = frozenset({KEY_MISSING, KEY_REJECTED, KEY_NO_ACCESS})
+
+
+def canvas_key_problem(exc: BaseException) -> CanvasProblem | None:
+  """Return the classified problem only when it is about the user's key."""
+  problem = describe_canvas_error(exc)
+  return problem if problem.kind in KEY_PROBLEMS else None
+
+
+def canvas_error_message(exc: BaseException) -> str:
+  """Prefer the specific key explanation; otherwise keep the raw error text."""
+  problem = canvas_key_problem(exc)
+  return problem.message if problem else str(exc)

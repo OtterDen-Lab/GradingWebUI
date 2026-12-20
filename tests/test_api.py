@@ -368,6 +368,56 @@ def test_matching_students_returns_503_when_canvas_and_cache_unavailable(
   assert "no cached roster" in response.json()["detail"].lower()
 
 
+def test_matching_students_reports_missing_canvas_key(client, monkeypatch):
+  """A missing Canvas key should be reported as such, not as a connectivity outage."""
+  from grading_web_ui.web_api.routes import matching as matching_routes
+  from grading_web_ui.web_api.services.canvas_credentials import CanvasCredentialsError
+
+  session_id = create_test_session(client, "Matching Missing Key")
+
+  def fake_canvas_for_user(user_id, *, use_prod, privacy_mode):
+    raise CanvasCredentialsError(
+      "No production Canvas API key is configured for this user.")
+
+  monkeypatch.setattr(matching_routes, "_canvas_for_user", fake_canvas_for_user)
+
+  response = client.get(f"/api/matching/{session_id}/students")
+  assert response.status_code == 422
+  detail = response.json()["detail"]
+  assert "no production canvas api key" in detail.lower()
+  assert "connectivity" not in detail.lower()
+
+
+def test_matching_students_reports_rejected_canvas_key(client, monkeypatch):
+  """A rotated or revoked key should be named as the problem."""
+  from canvasapi.exceptions import InvalidAccessToken
+  from grading_web_ui.web_api.routes import matching as matching_routes
+
+  session_id = create_test_session(client, "Matching Rejected Key")
+
+  def fake_canvas_for_user(user_id, *, use_prod, privacy_mode):
+    raise InvalidAccessToken([{"message": "Invalid access token."}])
+
+  monkeypatch.setattr(matching_routes, "_canvas_for_user", fake_canvas_for_user)
+
+  response = client.get(f"/api/matching/{session_id}/students")
+  assert response.status_code == 422
+  assert "rejected your saved api key" in response.json()["detail"].lower()
+
+
+def test_canvas_credentials_verify_reports_account_and_status(client, monkeypatch):
+  """Verify endpoint should name the grader account that was checked."""
+  from grading_web_ui.web_api.routes import canvas_credentials as cred_routes
+
+  monkeypatch.setattr(cred_routes, "verify_credential", lambda user_id: {
+    "ok": False, "problem": "missing", "message": "No key."})
+
+  response = client.get("/api/canvas/credentials/verify")
+  assert response.status_code == 200
+  assert response.json() == {
+    "username": "admin", "ok": False, "problem": "missing", "message": "No key."}
+
+
 def test_canvas_info_returns_actionable_error_for_invalid_user_key(client,
                                                                     monkeypatch):
   """Canvas target failures should be JSON errors suitable for the finalize UI."""

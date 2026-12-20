@@ -37,7 +37,7 @@ import threading
 from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD
 from ..services.qr_scanner import QRScanner
 from lms_interface.canvas_interface import CanvasInterface
-from ..services.canvas_credentials import create_canvas_interface
+from ..services.canvas_credentials import canvas_error_message, create_canvas_interface
 from ..repositories import SessionRepository, SubmissionRepository, ProblemMetadataRepository, ProblemRepository
 from ..domain.common import SessionStatus
 
@@ -1329,7 +1329,7 @@ async def process_exam_names(
             session_id,
             roster_exc
           )
-        session_data["canvas_roster_error"] = str(roster_exc)
+        session_data["canvas_roster_error"] = canvas_error_message(roster_exc)
         session_repo.update_metadata(session_id, session_data)
 
     submission_repo = SubmissionRepository()

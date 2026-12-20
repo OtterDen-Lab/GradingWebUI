@@ -179,6 +179,9 @@ function updateUserDisplay() {
             navigateToSection('ai-settings-section');
             loadAIModelSettings();
         };
+        if (currentUser.role === 'instructor' && typeof updateCanvasKeyBadge === 'function') {
+            updateCanvasKeyBadge();
+        }
     }
 }
 
