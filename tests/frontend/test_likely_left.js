@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading_core.js'), 'utf8');
 const context = vm.createContext({});
 vm.runInContext(source.slice(source.indexOf('function formatLikelyLeftToGrade('), source.indexOf('function getEstimatedRemainingBlankCount(')), context);
 assert.equal(context.formatLikelyLeftToGrade({ ungraded_likely_nonblank: 7 }), ' · ~7 left to grade');

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading_answers.js'), 'utf8');
 const start = source.indexOf('async function showExplanationDialog()');
 const end = source.indexOf("document.getElementById('view-explanation-btn')", start);
 const dialog = { style: { display: 'none' } };
