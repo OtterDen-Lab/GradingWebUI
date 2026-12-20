@@ -136,6 +136,7 @@ class ProblemResponse(BaseModel):
   ungraded_nonblank: int = 0
   ungraded_heuristic_blank: int = 0
   ungraded_ai_blank: int = 0
+  ungraded_likely_nonblank: Optional[int] = None
 
   # Blank detection metadata
   is_blank: bool = False

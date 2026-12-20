@@ -490,7 +490,8 @@ class SubmissionRepository(BaseRepository[Submission]):
     Get aggregated scores for all students in a session.
 
     Returns list of dicts with student_name, canvas_user_id,
-    total_problems, graded_problems, total_score, is_complete.
+    total_problems, graded_problems, total_score, graded_max_points,
+    effective_percentage, is_complete.
 
     Args:
       session_id: Session primary key
@@ -521,9 +522,14 @@ class SubmissionRepository(BaseRepository[Submission]):
           COUNT(p.id) as total_problems,
           SUM(CASE WHEN p.graded = 1 THEN 1 ELSE 0 END) as graded_problems,
           SUM(CASE WHEN p.graded = 1 THEN p.score ELSE 0 END) as total_score,
-          SUM(COALESCE(p.max_points, 0)) as total_max_points
+          SUM(COALESCE(p.max_points, 0)) as total_max_points,
+          SUM(CASE WHEN p.graded = 1
+                   THEN COALESCE(p.max_points, pm.max_points, 0)
+                   ELSE 0 END) as graded_max_points
         FROM submissions s
         LEFT JOIN problems p ON p.submission_id = s.id
+        LEFT JOIN problem_metadata pm
+          ON pm.session_id = s.session_id AND pm.problem_number = p.problem_number
         WHERE s.session_id = ?
         {canvas_user_filter}
         GROUP BY s.id
@@ -554,6 +560,12 @@ class SubmissionRepository(BaseRepository[Submission]):
           "graded_problems": row["graded_problems"] or 0,
           "total_score": row["total_score"],
           "total_max_points": row["total_max_points"] or 0,
+          # Max achievable on the problems graded so far, and the score as a
+          # percentage of that (None until something with points is graded).
+          "graded_max_points": row["graded_max_points"] or 0,
+          "effective_percentage": (
+            round(100.0 * (row["total_score"] or 0) / row["graded_max_points"], 2)
+            if row["graded_max_points"] else None),
           "is_complete":
           (row["graded_problems"] or 0) == row["total_problems"]
         })

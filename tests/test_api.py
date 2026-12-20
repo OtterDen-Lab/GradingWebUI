@@ -2074,8 +2074,45 @@ def test_student_scores_include_submission_metadata(client):
     "graded_problems": 1,
     "total_score": 5.0,
     "total_max_points": 6.0,
+    "graded_max_points": 6.0,
+    "effective_percentage": 83.33,
     "is_complete": True,
   }]
+
+
+def test_student_scores_report_graded_max_and_effective_percentage(client):
+  """Effective % should only count problems graded so far."""
+  from grading_web_ui.web_api.domain.problem import Problem
+
+  session_id = create_test_session(client, "Effective Percentage Test")
+  submission_id, _ = seed_submission_with_problem(
+    session_id, problem_number=1, graded=True, score=6.0, max_points=8.0)
+  # Graded, but max_points missing on the row: fall back to problem metadata.
+  ProblemMetadataRepository().upsert_max_points(session_id, 2, 4.0)
+  # Ungraded problem must not count toward the graded max.
+  with with_transaction() as repos:
+    repos.problems.create(Problem(
+      id=0, session_id=session_id, submission_id=submission_id,
+      problem_number=2, graded=True, score=4.0, max_points=None))
+    repos.problems.create(Problem(
+      id=0, session_id=session_id, submission_id=submission_id,
+      problem_number=3, graded=False, score=None, max_points=10.0))
+  seed_submission_with_problem(
+    session_id, document_id=2, student_name="Ungraded Student",
+    problem_number=1, graded=False, max_points=8.0)
+
+  response = client.get(f"/api/sessions/{session_id}/student-scores")
+  assert response.status_code == 200
+  by_name = {s["student_name"]: s for s in response.json()["students"]}
+
+  graded = by_name["Student One"]
+  assert graded["total_score"] == 10.0
+  assert graded["graded_max_points"] == 12.0
+  assert graded["effective_percentage"] == 83.33
+
+  ungraded = by_name["Ungraded Student"]
+  assert ungraded["graded_max_points"] == 0
+  assert ungraded["effective_percentage"] is None
 
 
 def test_get_submission_exam_pdf_returns_inline_pdf(client):
@@ -2146,6 +2183,8 @@ def test_delete_submission_removes_exam_and_refreshes_session_counts(client):
     "graded_problems": 0,
     "total_score": 0,
     "total_max_points": 0,
+    "graded_max_points": 0,
+    "effective_percentage": None,
     "is_complete": False,
   }]
 
@@ -2233,6 +2272,8 @@ def test_section_filtered_statistics_only_include_matching_students(client):
     "graded_problems": 1,
     "total_score": 5.0,
     "total_max_points": 10.0,
+    "graded_max_points": 10.0,
+    "effective_percentage": 50.0,
     "is_complete": True,
   }]
 
@@ -3118,3 +3159,31 @@ def test_statistics_without_ai_analysis_has_no_blank_estimate(client):
   assert stats["pct_ai_blank_remaining"] is None
   assert stats["num_ai_analyzed_remaining"] == 0
   assert stats["problem_stats"][0]["pct_ai_blank"] is None
+
+
+def test_problem_counts_estimate_ungraded_responses_left_to_grade(client):
+  """Likely-left count should not double-count blanks flagged by both detectors."""
+  from grading_web_ui.web_api.repositories.problem_repository import ProblemRepository
+
+  session_id = create_test_session(client, "Likely Left To Grade")
+  # (heuristic is_blank, AI transcription_is_blank, graded)
+  cases = [
+    (True, True, False),    # blank by both: not left to grade
+    (True, None, False),    # heuristic only, no AI yet: not left
+    (False, True, False),   # AI says blank: not left
+    (True, False, False),   # AI says not blank, overriding heuristic: left
+    (False, None, False),   # nothing says blank: left
+    (False, False, False),  # both say not blank: left
+    (False, False, True),   # already graded: not counted
+  ]
+  for index, (is_blank, ai_blank, graded) in enumerate(cases, start=1):
+    _, problem_id = seed_submission_with_problem(
+      session_id, document_id=index, student_name=f"Student {index}",
+      is_blank=is_blank, graded=graded, score=1.0 if graded else None)
+    with get_db_connection() as conn:
+      conn.execute(
+        "UPDATE problems SET transcription_is_blank = ? WHERE id = ?",
+        (None if ai_blank is None else int(ai_blank), problem_id))
+
+  counts = ProblemRepository().get_counts_for_problem_number(session_id, 1)
+  assert counts["ungraded_likely_nonblank"] == 3

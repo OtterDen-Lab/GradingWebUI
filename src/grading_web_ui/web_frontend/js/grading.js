@@ -585,6 +585,14 @@ function toNonNegativeNumber(value, fallback = 0) {
     return Math.max(0, parsed);
 }
 
+// Ungraded responses expected to need real grading (not blank). The server
+// prefers the AI blank judgment and falls back to the heuristic flag.
+function formatLikelyLeftToGrade(problem) {
+    const likely = problem?.ungraded_likely_nonblank;
+    if (likely === null || likely === undefined) return '';
+    return ` · ~${likely} left to grade`;
+}
+
 function getEstimatedRemainingBlankCount() {
     if (!currentProblem || !isGroupingMode(currentProblem.grading_mode)) {
         return 0;
@@ -1866,6 +1874,7 @@ function displayCurrentProblem() {
             blankCounts.push(`${currentProblem.ungraded_ai_blank} AI blank`);
         }
         if (blankCounts.length) {
+            progressText += formatLikelyLeftToGrade(currentProblem);
             progressText += ` (${blankCounts.join('; ')})`;
         }
     }
@@ -3979,8 +3988,17 @@ async function loadStatistics(sectionFilter) {
                                 <th class="sortable" onclick="sortStudentTable('progress')" data-sort="progress">
                                     Progress <span class="sort-indicator"></span>
                                 </th>
-                                <th class="sortable" onclick="sortStudentTable('score')" data-sort="score">
-                                    Total Score <span class="sort-indicator"></span>
+                                <th class="sortable" onclick="sortStudentTable('score')" data-sort="score"
+                                    title="Points earned on problems graded so far">
+                                    Score <span class="sort-indicator"></span>
+                                </th>
+                                <th class="sortable" onclick="sortStudentTable('gradedMax')" data-sort="gradedMax"
+                                    title="Maximum points possible on the problems graded so far">
+                                    Graded Max <span class="sort-indicator"></span>
+                                </th>
+                                <th class="sortable" onclick="sortStudentTable('percent')" data-sort="percent"
+                                    title="Score as a percentage of the graded max">
+                                    Effective % <span class="sort-indicator"></span>
                                 </th>
                                 <th class="student-actions-cell">Actions</th>
                             </tr>
@@ -3990,14 +4008,20 @@ async function loadStatistics(sectionFilter) {
                                 const displayName = getStudentDisplayName(s);
                                 const escapedName = escapeHtml(displayName);
                                 const progressRatio = s.total_problems > 0 ? (s.graded_problems / s.total_problems) : 0;
+                                const gradedMax = s.graded_max_points || 0;
+                                const hasPercent = s.effective_percentage !== null && s.effective_percentage !== undefined;
                                 return `
                                 <tr class="${s.is_complete ? 'complete' : 'incomplete'}"
                                     data-name="${escapeHtml(displayName)}"
                                     data-progress="${progressRatio}"
-                                    data-score="${s.total_score || 0}">
+                                    data-score="${s.total_score || 0}"
+                                    data-graded-max="${gradedMax}"
+                                    data-percent="${hasPercent ? s.effective_percentage : -1}">
                                     ${!isTA ? `<td>${escapedName}</td>` : ''}
                                     <td>${s.graded_problems} / ${s.total_problems}</td>
                                     <td>${s.total_score ? s.total_score.toFixed(2) : '0.00'}</td>
+                                    <td>${gradedMax.toFixed(2)}</td>
+                                    <td>${hasPercent ? `${s.effective_percentage.toFixed(1)}%` : '—'}</td>
                                     <td class="student-actions-cell">
                                         <div class="student-actions">
                                             <button
@@ -6092,6 +6116,12 @@ function sortStudentTable(column) {
         } else if (column === 'score') {
             aVal = parseFloat(a.dataset.score);
             bVal = parseFloat(b.dataset.score);
+        } else if (column === 'gradedMax') {
+            aVal = parseFloat(a.dataset.gradedMax);
+            bVal = parseFloat(b.dataset.gradedMax);
+        } else if (column === 'percent') {
+            aVal = parseFloat(a.dataset.percent);
+            bVal = parseFloat(b.dataset.percent);
         }
 
         // Numerical comparison
