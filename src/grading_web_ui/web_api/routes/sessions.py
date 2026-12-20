@@ -1,7 +1,7 @@
 """
 Session management endpoints.
 """
-from fastapi import APIRouter, HTTPException, Response, UploadFile, File, Depends, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Request
 from fastapi.responses import StreamingResponse
 from typing import List, Optional
 import json
@@ -14,7 +14,7 @@ import base64
 import fitz
 from pathlib import Path
 from ..services.qr_scanner import QRScanner, qr_matches_problem_number
-from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS
+from ..services.exam_processor import PRESCAN_DPI_STEPS
 from ..services.quiz_encryption import (
   set_runtime_encryption_key,
   get_question_qrcode_class,
@@ -30,7 +30,6 @@ from ..models import (
   SessionResponse,
   SessionStatsResponse,
   ProblemStatsResponse,
-  SessionStatusUpdate,
   SessionStatusChange,
   SessionCloneRequest,
   SessionCompareExportRequest,

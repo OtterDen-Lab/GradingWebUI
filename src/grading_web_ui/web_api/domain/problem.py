@@ -62,16 +62,6 @@ class Problem:
 
   # Business logic methods
 
-  def mark_graded(self, score: float, feedback: Optional[str] = None) -> None:
-    """
-    Mark problem as graded with score and feedback (in-memory).
-    Caller must persist via repository.update_grade().
-    """
-    self.score = score
-    self.feedback = feedback
-    self.graded = True
-    self.graded_at = datetime.now()
-
   def mark_blank(self, confidence: float, method: str, reasoning: Optional[str] = None) -> None:
     """
     Mark problem as blank (in-memory).
@@ -81,25 +71,3 @@ class Problem:
     self.blank_confidence = confidence
     self.blank_method = method
     self.blank_reasoning = reasoning
-
-  def is_perfect_score(self) -> bool:
-    """Check if problem received maximum points."""
-    if self.score is None or self.max_points is None:
-      return False
-    return self.score >= self.max_points
-
-  def get_score_percentage(self) -> Optional[float]:
-    """Get score as percentage of max_points."""
-    if self.score is None or self.max_points is None or self.max_points == 0:
-      return None
-    return (self.score / self.max_points) * 100.0
-
-  def has_region_coords(self) -> bool:
-    """Check if problem has region coordinates for PDF extraction."""
-    return self.region_coords is not None
-
-  def is_cross_page(self) -> bool:
-    """Check if problem spans multiple pages."""
-    if not self.region_coords:
-      return False
-    return "end_page_number" in self.region_coords

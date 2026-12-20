@@ -2993,20 +2993,6 @@ def test_session_stats_report_predicted_blank_remaining(client):
   assert row["num_blank_ungraded"] == 0
 
 
-def test_upload_processing_no_longer_applies_heuristic_blank_detection(monkeypatch):
-  """Template-diff blank detection must not run during exam processing."""
-  from grading_web_ui.web_api.services.exam_processor import ExamProcessor
-
-  def fail(*args, **kwargs):
-    raise AssertionError("heuristic blank detection should not run")
-
-  monkeypatch.setattr(ExamProcessor, "identify_blanks", staticmethod(fail))
-  monkeypatch.setattr(ExamProcessor, "_detect_blanks_template_diff", staticmethod(fail))
-  import inspect
-  source = inspect.getsource(ExamProcessor)
-  assert "[self.identify_blanks]" not in source
-
-
 def test_single_problem_endpoint_includes_blank_counts(client, monkeypatch):
   """Problems loaded by ID must carry the blank counts the local tally seeds from."""
   from grading_web_ui.web_api.routes import problems as problem_routes

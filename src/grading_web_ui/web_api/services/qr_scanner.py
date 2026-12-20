@@ -644,34 +644,3 @@ class QRScanner:
         pass
 
     return results
-
-  def scan_multiple_regions(self, pdf_base64: str,
-                            regions: List[Dict]) -> Dict[int, Optional[Dict]]:
-    """
-        Scan multiple regions for QR codes.
-
-        Args:
-            pdf_base64: Base64 encoded PDF
-            regions: List of region dicts with keys:
-                     - page_number
-                     - region_y_start
-                     - region_y_end
-                     - problem_number
-
-        Returns:
-            Dict mapping problem_number -> QR data (or None if not found)
-        """
-    results = {}
-
-    for region in regions:
-      problem_number = region.get("problem_number")
-      if not problem_number:
-        continue
-
-      qr_data = self.scan_qr_from_region(pdf_base64, region["page_number"],
-                                         region["region_y_start"],
-                                         region["region_y_end"])
-
-      results[problem_number] = qr_data
-
-    return results

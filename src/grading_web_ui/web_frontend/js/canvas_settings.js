@@ -89,9 +89,6 @@ function renderCanvasKeyCheckResult(result, credentials) {
   box.textContent = text;
 }
 
-function canvasEnvironmentLabel(environment) {
-  return environment === 'production' ? 'Production' : 'Development / Beta';
-}
 
 async function loadCanvasCredentialSettings() {
   const form = document.getElementById('canvas-settings-form');
