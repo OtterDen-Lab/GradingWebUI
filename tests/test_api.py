@@ -3240,3 +3240,32 @@ def test_autograder_rows_use_ai_blank_judgment_only(client):
 
   rows = ProblemRepository().get_ungraded_for_problem_number(session_id, 1)
   assert [row["is_blank"] for row in rows] == [False, True, False]
+
+
+def test_problem_counts_endpoint_reflects_grades_without_images(client):
+  """Counts endpoint must reflect the latest grades (prefetched problems go stale)."""
+  session_id = create_test_session(client, "Live Problem Counts")
+  problem_ids = []
+  for index in range(1, 4):
+    _, problem_id = seed_submission_with_problem(
+      session_id, document_id=index, student_name=f"Student {index}", max_points=4.0)
+    problem_ids.append(problem_id)
+  with get_db_connection() as conn:
+    conn.execute("UPDATE problems SET transcription_is_blank = 1 WHERE id = ?", (problem_ids[2],))
+
+  before = client.get(f"/api/problems/{session_id}/1/counts")
+  assert before.status_code == 200
+  assert before.json()["current_index"] == 1
+  assert before.json()["ungraded_ai_blank"] == 1
+  assert before.json()["ungraded_likely_nonblank"] == 2
+  assert "image_data" not in before.json()
+
+  assert client.post(f"/api/problems/{problem_ids[0]}/grade",
+                     json={"score": 3, "feedback": ""}).status_code == 200
+  assert client.post(f"/api/problems/{problem_ids[2]}/grade",
+                     json={"score": "-", "feedback": ""}).status_code == 200
+
+  after = client.get(f"/api/problems/{session_id}/1/counts").json()
+  assert after["current_index"] == 3
+  assert after["ungraded_ai_blank"] == 0
+  assert after["ungraded_likely_nonblank"] == 1

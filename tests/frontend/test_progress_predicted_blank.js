@@ -14,7 +14,7 @@ function makeEl(id) {
         get innerHTML() { return ''; },
         appendChild(child) { this.children.push(child); } };
 }
-const ids = ['overall-progress-label', 'overall-problem-segments', 'current-problem-window',
+const ids = ['overall-progress-label', 'overall-problem-segments', 'overall-problem-dividers', 'current-problem-window',
     'current-problem-window-graded', 'current-problem-window-triaged',
     'current-problem-window-ungraded', 'current-problem-window-blank'];
 const els = Object.fromEntries(ids.map((id) => [id, makeEl(id)]));
@@ -57,5 +57,9 @@ context.renderOverallProgressFromStats({ ...stats, problem_stats: [
     { problem_number: 1, num_total: 10, num_graded: 10, num_predicted_blank_remaining: 3 },
     stats.problem_stats[1], stats.problem_stats[2]] });
 assert.equal(blankStrips(els['overall-problem-segments'].children[0]).length, 0);
+
+// One divider between each pair of problems, at the problem boundaries.
+const dividers = els['overall-problem-dividers'].children;
+assert.deepEqual(dividers.map((d) => d.style.left), ['33.33333333333333%', '66.66666666666666%']);
 
 console.log('Progress predicted-blank tests passed');

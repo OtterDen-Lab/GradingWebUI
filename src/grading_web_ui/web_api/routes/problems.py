@@ -593,6 +593,41 @@ def get_problem_image_data(problem, submission_repo: SubmissionRepository = None
     detail="Problem image data not available (no region_coords or PDF data)")
 
 
+@router.get("/{session_id}/{problem_number}/counts")
+async def get_problem_number_counts(
+  session_id: int,
+  problem_number: int,
+  current_user: dict = Depends(require_session_access())
+):
+  """Live progress counts for a problem number, without any image data.
+
+  The grading page prefetches upcoming problems, so the counts embedded in a
+  prefetched problem are stale by the time it is shown; this refreshes them.
+  """
+  problem_repo = ProblemRepository()
+  triage_repo = SubjectiveTriageRepository()
+  grading_mode, _ = _get_subjective_settings(session_id, problem_number)
+  counts = problem_repo.get_counts_for_problem_number(session_id, problem_number)
+  total_count = counts["total"]
+  graded_count = counts["graded"]
+  triaged_count = triage_repo.count_ungraded_for_problem_number(
+    session_id, problem_number
+  )
+  untriaged_count = max((total_count - graded_count) - triaged_count, 0)
+  current_index = (triaged_count + 1) if _is_grouping_mode(grading_mode) else (graded_count + 1)
+  return {
+    "problem_number": problem_number,
+    "current_index": current_index,
+    "total_count": total_count,
+    "ungraded_blank": counts["ungraded_blank"],
+    "ungraded_nonblank": counts["ungraded_nonblank"],
+    "ungraded_ai_blank": counts["ungraded_ai_blank"],
+    "ungraded_likely_nonblank": counts["ungraded_likely_nonblank"],
+    "subjective_triaged_count": triaged_count,
+    "subjective_untriaged_count": untriaged_count,
+  }
+
+
 @router.get("/{session_id}/{problem_number}/next",
             response_model=ProblemResponse)
 async def get_next_problem(

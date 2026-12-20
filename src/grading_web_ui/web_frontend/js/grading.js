@@ -593,6 +593,54 @@ function formatLikelyLeftToGrade(problem) {
     return ` · ~${likely} left to grade`;
 }
 
+function renderGradingProgressText() {
+    if (!currentProblem) return;
+    let progressText = `${currentProblem.current_index} / ${currentProblem.total_count}`;
+    if (isGroupingMode(currentProblem.grading_mode)) {
+        progressText = `${currentProblem.subjective_triaged_count} triaged / ${currentProblem.total_count}`;
+        if (currentProblem.subjective_untriaged_count > 0) {
+            const estimatedBlank = getEstimatedRemainingBlankCount();
+            progressText += estimatedBlank > 0
+                ? ` (${currentProblem.subjective_untriaged_count} remaining, est. blank ${estimatedBlank})`
+                : ` (${currentProblem.subjective_untriaged_count} remaining)`;
+        }
+    } else if (currentProblem.ungraded_ai_blank > 0) {
+        progressText += formatLikelyLeftToGrade(currentProblem);
+        progressText += ` (${currentProblem.ungraded_ai_blank} AI blank)`;
+    }
+    const progressEl = document.getElementById('grading-progress');
+    if (progressEl) progressEl.textContent = progressText;
+}
+
+const LIVE_COUNT_FIELDS = [
+    'current_index', 'total_count', 'ungraded_blank', 'ungraded_nonblank',
+    'ungraded_ai_blank', 'ungraded_likely_nonblank',
+    'subjective_triaged_count', 'subjective_untriaged_count',
+];
+
+// Prefetched problems carry the counts from when they were fetched, which lag
+// behind by however many grades were submitted since. Refresh them on display.
+async function refreshCurrentProblemCounts() {
+    if (!currentSession || !currentProblem) return;
+    const problem = currentProblem;
+    // Previously graded problems (Back/review) keep their own position.
+    if (problem.graded) return;
+    try {
+        const response = await fetch(
+            `${API_BASE}/problems/${currentSession.id}/${problem.problem_number}/counts`
+        );
+        if (!response.ok) return;
+        const counts = await response.json();
+        if (currentProblem !== problem) return;
+        LIVE_COUNT_FIELDS.forEach((field) => {
+            if (field in counts) problem[field] = counts[field];
+        });
+        renderGradingProgressText();
+    } catch (error) {
+        console.debug('Could not refresh problem counts:', error);
+    }
+}
+
 function getEstimatedRemainingBlankCount() {
     if (!currentProblem || !isGroupingMode(currentProblem.grading_mode)) {
         return 0;
@@ -1349,12 +1397,14 @@ function renderOverallProgressFromStats(stats) {
     const sortedProblemStats = [...stats.problem_stats]
         .sort((a, b) => a.problem_number - b.problem_number);
     const segmentContainer = document.getElementById('overall-problem-segments');
+    const dividerContainer = document.getElementById('overall-problem-dividers');
     const currentProblemWindow = document.getElementById('current-problem-window');
     const currentProblemWindowGraded = document.getElementById('current-problem-window-graded');
     const currentProblemWindowTriaged = document.getElementById('current-problem-window-triaged');
     const currentProblemWindowUngraded = document.getElementById('current-problem-window-ungraded');
     const currentProblemWindowBlank = document.getElementById('current-problem-window-blank');
     segmentContainer.innerHTML = '';
+    if (dividerContainer) dividerContainer.innerHTML = '';
 
     if (stats.total_problems > 0) {
         let cumulativeTotal = 0;
@@ -1393,6 +1443,14 @@ function renderOverallProgressFromStats(stats) {
             }
 
             segmentContainer.appendChild(segment);
+
+            // Thin line between problems, drawn above all fills and the window.
+            if (dividerContainer && cumulativeTotal > 0) {
+                const divider = document.createElement('div');
+                divider.className = 'problem-progress-divider';
+                divider.style.left = `${segmentLeftPercent}%`;
+                dividerContainer.appendChild(divider);
+            }
 
             cumulativeTotal += ps.num_total;
         });
@@ -1869,22 +1927,8 @@ function displayCurrentProblem() {
         subjectiveNotesInput.value = currentProblem.subjective_notes || '';
     }
 
-    // Update progress with blank count
-    let progressText = `${currentProblem.current_index} / ${currentProblem.total_count}`;
-    if (isGroupingMode(currentProblem.grading_mode)) {
-        progressText = `${currentProblem.subjective_triaged_count} triaged / ${currentProblem.total_count}`;
-        if (currentProblem.subjective_untriaged_count > 0) {
-            const estimatedBlank = getEstimatedRemainingBlankCount();
-            progressText += estimatedBlank > 0
-                ? ` (${currentProblem.subjective_untriaged_count} remaining, est. blank ${estimatedBlank})`
-                : ` (${currentProblem.subjective_untriaged_count} remaining)`;
-        }
-    } else if (currentProblem.ungraded_ai_blank > 0) {
-        progressText += formatLikelyLeftToGrade(currentProblem);
-        progressText += ` (${currentProblem.ungraded_ai_blank} AI blank)`;
-    }
-
-    document.getElementById('grading-progress').textContent = progressText;
+    renderGradingProgressText();
+    refreshCurrentProblemCounts();
     applyGradingModeUI();
     refreshOverallProgressFromCachedStats();
 

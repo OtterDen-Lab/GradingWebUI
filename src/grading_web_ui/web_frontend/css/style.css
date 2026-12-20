@@ -316,7 +316,22 @@ header h1 {
     height: 100%;
     background: #d1d5db;
     overflow: hidden;
-    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.65);
+}
+
+.overall-problem-dividers {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+}
+
+.problem-progress-divider {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    margin-left: -0.5px;
+    background: rgba(17, 24, 39, 0.45);
 }
 
 .problem-progress-segment-fill {
