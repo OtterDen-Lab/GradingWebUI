@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../../src/grading_web_ui/web_frontend/js/grading_core.js'), 'utf8');
 const fn = source.slice(source.indexOf('function renderOverallProgressFromStats('),
     source.indexOf('function refreshOverallProgressFromCachedStats('));
 
