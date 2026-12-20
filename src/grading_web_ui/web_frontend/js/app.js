@@ -501,13 +501,11 @@ function openCloneSessionModal(sessionId) {
     const nameInput = document.getElementById('clone-session-name');
     const clearScores = document.getElementById('clone-clear-scores');
     const clearDefaultFeedback = document.getElementById('clone-clear-default-feedback');
-    const clearAiNotes = document.getElementById('clone-clear-ai-notes');
 
     const baseName = session.session_name || session.assignment_name || `Session ${session.id}`;
     nameInput.value = getNextCloneName(baseName);
     clearScores.checked = true;
     clearDefaultFeedback.checked = false;
-    clearAiNotes.checked = false;
 
     modal.style.display = 'flex';
     nameInput.focus();
@@ -526,8 +524,7 @@ document.getElementById('clone-session-form').onsubmit = async (e) => {
     const payload = {
         new_name: nameInput.value.trim(),
         clear_scores: document.getElementById('clone-clear-scores').checked,
-        clear_default_feedback: document.getElementById('clone-clear-default-feedback').checked,
-        clear_ai_grading_notes: document.getElementById('clone-clear-ai-notes').checked
+        clear_default_feedback: document.getElementById('clone-clear-default-feedback').checked
     };
 
     if (!payload.new_name) {

@@ -43,7 +43,7 @@ async function loadAIModelSettings() {
       <label style="display:block;max-width:620px;">
         <strong>Default model</strong>
         <small style="display:block;color:var(--gray-700);margin:4px 0 8px">
-          Used for handwriting transcription, scanning, and autograding. Current source: ${escapeAI(aiModelSettings.default_model.source)}.
+          Used for handwriting transcription and scanning. Current source: ${escapeAI(aiModelSettings.default_model.source)}.
         </small>
         <select id="default-ai-model" style="width:100%;padding:8px;box-sizing:border-box;">
           <option value="">Use system default</option>

@@ -91,13 +91,7 @@ async def finalize_session(
     raise HTTPException(status_code=409,
                         detail="Finalization is already running for this session")
 
-  acquired, conflict = workflow_locks.acquire_with_conflicts(
-    "finalize", session_id, ("autograde", ))
-  if not acquired:
-    if conflict == "autograde":
-      raise HTTPException(
-        status_code=409,
-        detail="Cannot finalize while autograding is in progress for this session")
+  if not workflow_locks.acquire("finalize", session_id):
     raise HTTPException(status_code=409,
                         detail="Finalization is already running for this session")
 

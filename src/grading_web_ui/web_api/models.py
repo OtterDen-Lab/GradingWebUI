@@ -80,7 +80,6 @@ class SessionCloneRequest(BaseModel):
   new_name: str
   clear_scores: bool = False
   clear_default_feedback: bool = False
-  clear_ai_grading_notes: bool = False
 
 
 class SessionCompareExportRequest(BaseModel):

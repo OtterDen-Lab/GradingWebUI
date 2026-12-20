@@ -1618,34 +1618,6 @@ async def get_default_feedback(
   }
 
 
-@router.get("/{session_id}/ai-grading-notes/{problem_number}")
-async def get_ai_grading_notes(
-  session_id: int,
-  problem_number: int,
-  current_user: dict = Depends(require_session_access())
-):
-  """Get AI grading notes for a problem (requires session access)"""
-  metadata_repo = ProblemMetadataRepository()
-  notes = metadata_repo.get_ai_grading_notes(session_id, problem_number)
-  return {"ai_grading_notes": notes}
-
-
-@router.put("/{session_id}/ai-grading-notes")
-async def update_ai_grading_notes(
-  session_id: int,
-  problem_number: int,
-  ai_grading_notes: str = None,
-  current_user: dict = Depends(require_instructor)
-):
-  """Update AI grading notes (instructor only)"""
-  metadata_repo = ProblemMetadataRepository()
-  notes = ai_grading_notes or ""
-  metadata_repo.upsert_ai_grading_notes(session_id, problem_number, notes)
-  return {
-    "ai_grading_notes": notes
-  }
-
-
 @router.put("/{session_id}/default-feedback")
 async def update_default_feedback(
   session_id: int,
@@ -1835,7 +1807,6 @@ async def clone_session(
       created_session.id,
       source_metadata,
       clear_default_feedback=request.clear_default_feedback,
-      clear_ai_grading_notes=request.clear_ai_grading_notes,
     )
 
     source_tags = repos.feedback_tags.get_by_session(session_id)
