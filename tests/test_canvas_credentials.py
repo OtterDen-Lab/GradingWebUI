@@ -110,7 +110,7 @@ def test_verify_credential_reports_missing_key(tmp_path, monkeypatch):
   assert result["problem"] == canvas_credentials.KEY_MISSING
 
 
-def test_verify_credential_returns_canvas_identity(tmp_path, monkeypatch):
+def test_verify_credential_caches_successful_check(tmp_path, monkeypatch):
   import requests
 
   user_id = _make_user(monkeypatch, tmp_path)
@@ -124,10 +124,19 @@ def test_verify_credential_returns_canvas_identity(tmp_path, monkeypatch):
   monkeypatch.setattr(requests, "get", fake_get)
   result = canvas_credentials.verify_credential(user_id)
 
-  assert result == {"ok": True, "canvas_user": {"id": 42, "name": "Sam O", "login_id": "sam"}}
+  assert result == {"ok": True}
   assert calls["url"] == "https://canvas.example.test/api/v1/users/self"
   assert calls["headers"]["Authorization"] == "Bearer good-key"
   assert calls["timeout"] > 0
+  status = canvas_credentials.get_credential_status(user_id)["production"]
+  assert status["verify_status"] == "ok"
+  assert status["verified_at"]
+
+  # Saving a replacement key clears the stale check.
+  canvas_credentials.save_credential(user_id, "production", "new-key")
+  status = canvas_credentials.get_credential_status(user_id)["production"]
+  assert status["verify_status"] is None
+  assert status["verified_at"] is None
 
 
 def test_verify_credential_reports_rejected_key(tmp_path, monkeypatch):
@@ -141,6 +150,7 @@ def test_verify_credential_reports_rejected_key(tmp_path, monkeypatch):
 
   assert result["ok"] is False
   assert result["problem"] == canvas_credentials.KEY_REJECTED
+  assert canvas_credentials.get_credential_status(user_id)["production"]["verify_status"] == "rejected"
 
 
 def test_verify_credential_reports_unreachable_canvas(tmp_path, monkeypatch):
@@ -157,3 +167,19 @@ def test_verify_credential_reports_unreachable_canvas(tmp_path, monkeypatch):
 
   assert result["ok"] is False
   assert result["problem"] == canvas_credentials.CANVAS_UNREACHABLE
+  # An outage says nothing about the key, so the cached status is untouched.
+  assert canvas_credentials.get_credential_status(user_id)["production"]["verify_status"] is None
+
+
+def test_real_canvas_rejection_updates_cached_status(tmp_path, monkeypatch):
+  from canvasapi.exceptions import Forbidden, InvalidAccessToken
+
+  user_id = _make_user(monkeypatch, tmp_path)
+  canvas_credentials.save_credential(user_id, "production", "rotated-key")
+
+  canvas_credentials.canvas_key_problem(Forbidden("no access"), user_id)
+  assert canvas_credentials.get_credential_status(user_id)["production"]["verify_status"] is None
+
+  problem = canvas_credentials.canvas_key_problem(InvalidAccessToken("401"), user_id)
+  assert problem.kind == canvas_credentials.KEY_REJECTED
+  assert canvas_credentials.get_credential_status(user_id)["production"]["verify_status"] == "rejected"

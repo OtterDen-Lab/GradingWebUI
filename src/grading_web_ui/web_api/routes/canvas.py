@@ -58,7 +58,7 @@ async def list_courses(use_prod: bool = False,
     return {"courses": course_list, "canvas_url": canvas_interface.canvas_url}
 
   except Exception as e:
-    problem = canvas_key_problem(e)
+    problem = canvas_key_problem(e, current_user["user_id"])
     if problem:
       raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     raise HTTPException(status_code=500,
@@ -102,7 +102,7 @@ async def list_assignments(course_id: int, use_prod: bool = False,
     return {"assignments": assignment_list}
 
   except Exception as e:
-    problem = canvas_key_problem(e)
+    problem = canvas_key_problem(e, current_user["user_id"])
     if problem:
       raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     log.error(f"Failed to fetch assignments: {e}", exc_info=True)
@@ -143,7 +143,7 @@ async def get_course_info(course_id: int,
     raise HTTPException(status_code=500,
                         detail=f"Canvas interface not available: {str(e)}")
   except Exception as e:
-    problem = canvas_key_problem(e)
+    problem = canvas_key_problem(e, current_user["user_id"])
     if problem:
       raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     raise HTTPException(status_code=404, detail=f"Course not found: {str(e)}")
@@ -187,7 +187,7 @@ async def get_assignment_info(course_id: int, assignment_id: int,
   except HTTPException:
     raise
   except Exception as e:
-    problem = canvas_key_problem(e)
+    problem = canvas_key_problem(e, current_user["user_id"])
     if problem:
       raise HTTPException(status_code=problem.status_code, detail=problem.message) from e
     raise HTTPException(status_code=404,

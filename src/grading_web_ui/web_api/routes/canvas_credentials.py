@@ -27,15 +27,15 @@ async def get_canvas_credentials(current_user: dict = Depends(get_current_user))
           "canvas_url": configured_canvas_url()}
 
 
-@router.get("/verify")
+@router.post("/verify")
 async def verify_canvas_credentials(current_user: dict = Depends(get_current_user)):
-  """Test the logged-in user's saved key against Canvas.
+  """Test the logged-in user's saved key against Canvas on explicit request.
 
-  Reports which grader account was checked and, when the key works, which
-  Canvas user it belongs to, so a key saved under the wrong account is obvious.
+  The outcome is cached on the credential row, so normal page loads read the
+  status from the database instead of calling Canvas.
   """
   result = await run_in_threadpool(verify_credential, current_user["user_id"])
-  return {"username": current_user["username"], **result}
+  return {**result, "credentials": get_credential_status(current_user["user_id"])}
 
 
 @router.put("")
@@ -47,7 +47,9 @@ async def put_canvas_credential(
     save_credential(current_user["user_id"], request.environment, request.api_key)
   except CanvasCredentialsError as exc:
     raise HTTPException(status_code=503, detail=str(exc)) from exc
-  return {"credentials": get_credential_status(current_user["user_id"])}
+  verification = await run_in_threadpool(verify_credential, current_user["user_id"])
+  return {"credentials": get_credential_status(current_user["user_id"]),
+          "verification": verification}
 
 
 @router.delete("/{environment}", status_code=204)

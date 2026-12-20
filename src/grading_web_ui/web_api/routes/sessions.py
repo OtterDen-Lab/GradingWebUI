@@ -244,7 +244,7 @@ def _cached_canvas_section_lookup(session_id: int,
     live_students = _load_canvas_students_with_sections(session_id, session, user_id)
   except Exception as exc:
     metadata = session_repo.get_metadata(session_id) or {}
-    metadata["canvas_roster_error"] = canvas_error_message(exc)
+    metadata["canvas_roster_error"] = canvas_error_message(exc, user_id)
     session_repo.update_metadata(session_id, metadata)
     return {}, []
 
@@ -1097,7 +1097,7 @@ async def get_canvas_info(
     log.warning("Canvas target validation failed for session %s: %s",
                 session_id, exc, exc_info=True)
     if (session.metadata or {}).get("canvas_target_url") == configured_canvas_url():
-      problem = canvas_key_problem(exc)
+      problem = canvas_key_problem(exc, current_user["user_id"])
       if problem:
         raise HTTPException(status_code=problem.status_code, detail=problem.message) from exc
       raise HTTPException(status_code=502, detail=(
@@ -1175,7 +1175,7 @@ async def update_canvas_config(
   except Exception as exc:
     log.warning("Canvas target update failed for session %s: %s",
                 session_id, exc, exc_info=True)
-    problem = canvas_key_problem(exc)
+    problem = canvas_key_problem(exc, current_user["user_id"])
     if problem:
       raise HTTPException(status_code=problem.status_code, detail=problem.message) from exc
     environment = "production" if use_prod else "development"

@@ -189,7 +189,7 @@ def _load_canvas_students_with_fallback(session_id: int,
         "name": f"Student {s['user_id']}",
         "section": s.get("section")
       } for s in cached_students]
-    problem = canvas_key_problem(exc)
+    problem = canvas_key_problem(exc, user_id)
     if problem:
       log.warning("Canvas roster unavailable for session %s: %s", session_id, exc)
       raise HTTPException(status_code=problem.status_code, detail=problem.message) from exc

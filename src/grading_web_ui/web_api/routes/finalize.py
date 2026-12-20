@@ -322,7 +322,7 @@ async def run_finalization(session_id: int, stream_id: str,
     log.error(f"Finalization failed for session {session_id}: {e}",
               exc_info=True)
 
-    error_text = canvas_error_message(e)
+    error_text = canvas_error_message(e, options._canvas_user_id if options else None)
 
     # Send error event
     await sse.send_event(stream_id, "error", {

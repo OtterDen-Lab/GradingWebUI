@@ -28,19 +28,24 @@ def _fernet() -> Fernet:
 
 
 def get_credential_status(user_id: int) -> dict:
+  """Saved-key status from the database only; never contacts Canvas."""
   with get_db_connection() as conn:
     rows = conn.execute("""
-      SELECT environment, updated_at FROM user_canvas_credentials
+      SELECT environment, updated_at, verify_status, verified_at
+      FROM user_canvas_credentials
       WHERE user_id = ?
     """, (user_id,)).fetchall()
-  configured = {row["environment"]: row["updated_at"] for row in rows}
-  return {
-    environment: {
-      "configured": environment in configured,
-      "updated_at": configured.get(environment),
+  by_env = {row["environment"]: row for row in rows}
+  status = {}
+  for environment in ("development", "production"):
+    row = by_env.get(environment)
+    status[environment] = {
+      "configured": row is not None,
+      "updated_at": row["updated_at"] if row else None,
+      "verify_status": row["verify_status"] if row else None,
+      "verified_at": row["verified_at"] if row else None,
     }
-    for environment in ("development", "production")
-  }
+  return status
 
 
 def save_credential(user_id: int, environment: str, api_key: str) -> None:
@@ -56,7 +61,9 @@ def save_credential(user_id: int, environment: str, api_key: str) -> None:
       VALUES (?, ?, ?)
       ON CONFLICT(user_id, environment) DO UPDATE SET
         encrypted_api_key = excluded.encrypted_api_key,
-        updated_at = CURRENT_TIMESTAMP
+        updated_at = CURRENT_TIMESTAMP,
+        verify_status = NULL,
+        verified_at = NULL
     """, (user_id, environment, encrypted_key))
 
 
@@ -169,11 +176,36 @@ def describe_canvas_error(exc: BaseException) -> CanvasProblem:
   return CanvasProblem(CANVAS_ERROR, f"Canvas request failed: {exc}", 502)
 
 
-def verify_credential(user_id: int) -> dict:
-  """Check the user's saved key against Canvas with a single lightweight call.
+def _record_verify_status(user_id: int, status: str) -> None:
+  with get_db_connection() as conn:
+    conn.execute("""
+      UPDATE user_canvas_credentials
+      SET verify_status = ?, verified_at = CURRENT_TIMESTAMP
+      WHERE user_id = ? AND environment = 'production'
+    """, (status, user_id))
 
-  Returns a dict with ``ok`` plus either the Canvas identity behind the key or
-  a classified problem. Never raises for Canvas or credential failures.
+
+def record_canvas_failure(user_id: int | None, exc: BaseException) -> None:
+  """Mark the cached key status rejected when a real Canvas call says so.
+
+  Only an explicit token rejection changes the cache: outages and permission
+  errors say nothing about whether the key itself is still valid.
+  """
+  if not isinstance(user_id, int):
+    return
+  if describe_canvas_error(exc).kind != KEY_REJECTED:
+    return
+  try:
+    _record_verify_status(user_id, KEY_REJECTED)
+  except Exception:
+    pass
+
+
+def verify_credential(user_id: int) -> dict:
+  """Check the user's saved key against Canvas and cache the outcome.
+
+  Called only on explicit user action (saving a key or "Check key"), never
+  on page load. Never raises for Canvas or credential failures.
   """
   import requests
 
@@ -190,21 +222,11 @@ def verify_credential(user_id: int) -> dict:
     return {"ok": False, "problem": problem.kind, "message": problem.message}
 
   if response.status_code == 200:
-    try:
-      body = response.json()
-    except ValueError:
-      body = {}
-    return {
-      "ok": True,
-      "canvas_user": {
-        "id": body.get("id"),
-        "name": body.get("name"),
-        "login_id": body.get("login_id"),
-      },
-    }
+    _record_verify_status(user_id, "ok")
+    return {"ok": True}
   if response.status_code == 401:
-    from canvasapi.exceptions import InvalidAccessToken
-    problem = describe_canvas_error(InvalidAccessToken("401"))
+    _record_verify_status(user_id, KEY_REJECTED)
+    problem = describe_canvas_error(_invalid_token_error())
   else:
     problem = CanvasProblem(
       CANVAS_ERROR,
@@ -213,16 +235,26 @@ def verify_credential(user_id: int) -> dict:
   return {"ok": False, "problem": problem.kind, "message": problem.message}
 
 
+def _invalid_token_error() -> BaseException:
+  from canvasapi.exceptions import InvalidAccessToken
+  return InvalidAccessToken("401")
+
+
 KEY_PROBLEMS = frozenset({KEY_MISSING, KEY_REJECTED, KEY_NO_ACCESS})
 
 
-def canvas_key_problem(exc: BaseException) -> CanvasProblem | None:
-  """Return the classified problem only when it is about the user's key."""
+def canvas_key_problem(exc: BaseException,
+                       user_id: int | None = None) -> CanvasProblem | None:
+  """Return the classified problem only when it is about the user's key.
+
+  When ``user_id`` is given, a rejected key also updates the cached status.
+  """
+  record_canvas_failure(user_id, exc)
   problem = describe_canvas_error(exc)
   return problem if problem.kind in KEY_PROBLEMS else None
 
 
-def canvas_error_message(exc: BaseException) -> str:
+def canvas_error_message(exc: BaseException, user_id: int | None = None) -> str:
   """Prefer the specific key explanation; otherwise keep the raw error text."""
-  problem = canvas_key_problem(exc)
+  problem = canvas_key_problem(exc, user_id)
   return problem.message if problem else str(exc)

@@ -405,17 +405,28 @@ def test_matching_students_reports_rejected_canvas_key(client, monkeypatch):
   assert "rejected your saved api key" in response.json()["detail"].lower()
 
 
-def test_canvas_credentials_verify_reports_account_and_status(client, monkeypatch):
-  """Verify endpoint should name the grader account that was checked."""
+def test_canvas_credentials_status_never_calls_canvas(client, monkeypatch):
+  """Page-load status reads the cache only; checking Canvas is an explicit POST."""
+  import requests
   from grading_web_ui.web_api.routes import canvas_credentials as cred_routes
 
+  def fail_if_called(*args, **kwargs):
+    raise AssertionError("status endpoint must not contact Canvas")
+
+  monkeypatch.setattr(requests, "get", fail_if_called)
+  response = client.get("/api/canvas/credentials")
+  assert response.status_code == 200
+  production = response.json()["credentials"]["production"]
+  assert production["configured"] is False
+  assert "verify_status" in production
+
+  assert client.get("/api/canvas/credentials/verify").status_code != 200
   monkeypatch.setattr(cred_routes, "verify_credential", lambda user_id: {
     "ok": False, "problem": "missing", "message": "No key."})
-
-  response = client.get("/api/canvas/credentials/verify")
+  response = client.post("/api/canvas/credentials/verify")
   assert response.status_code == 200
-  assert response.json() == {
-    "username": "admin", "ok": False, "problem": "missing", "message": "No key."}
+  assert response.json()["problem"] == "missing"
+  assert "credentials" in response.json()
 
 
 def test_canvas_info_returns_actionable_error_for_invalid_user_key(client,

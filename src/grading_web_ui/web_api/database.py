@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 # Default database path (can be overridden via environment variable)
 DEFAULT_DB_PATH = Path.home() / ".autograder" / "grading.db"
-CURRENT_SCHEMA_VERSION = 36
+CURRENT_SCHEMA_VERSION = 37
 BOOTSTRAP_ADMIN_USERNAME_ENV = "GRADING_BOOTSTRAP_ADMIN_USERNAME"
 BOOTSTRAP_ADMIN_PASSWORD_ENV = "GRADING_BOOTSTRAP_ADMIN_PASSWORD"
 BOOTSTRAP_ADMIN_EMAIL_ENV = "GRADING_BOOTSTRAP_ADMIN_EMAIL"
@@ -512,6 +512,7 @@ def create_schema(cursor):
   migrate_to_v33(cursor)
   migrate_to_v34(cursor)
   migrate_to_v35(cursor)
+  migrate_to_v37(cursor)
 
   maybe_create_bootstrap_admin(cursor)
 
@@ -667,6 +668,10 @@ def run_migrations(cursor, from_version: int):
   if from_version < 36:
     migrate_to_v36(cursor)
     cursor.execute("INSERT INTO _schema_version (version) VALUES (36)")
+
+  if from_version < 37:
+    migrate_to_v37(cursor)
+    cursor.execute("INSERT INTO _schema_version (version) VALUES (37)")
 
 
 def migrate_to_v2(cursor):
@@ -1440,6 +1445,19 @@ def migrate_to_v36(cursor):
     return
   cursor.execute(
     "ALTER TABLE submissions ADD COLUMN suggested_canvas_user_id INTEGER")
+
+
+def migrate_to_v37(cursor):
+  """Cache the last Canvas key check so pages never need to call Canvas."""
+  log.info("Migrating to schema version 37: caching Canvas key verification")
+  existing = {row[1] for row in cursor.execute(
+    "PRAGMA table_info(user_canvas_credentials)").fetchall()}
+  if "verify_status" not in existing:
+    cursor.execute(
+      "ALTER TABLE user_canvas_credentials ADD COLUMN verify_status TEXT")
+  if "verified_at" not in existing:
+    cursor.execute(
+      "ALTER TABLE user_canvas_credentials ADD COLUMN verified_at TIMESTAMP")
 
 
 def update_problem_stats(session_id: int):

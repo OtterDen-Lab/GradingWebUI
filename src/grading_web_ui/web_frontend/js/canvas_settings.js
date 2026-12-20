@@ -10,65 +10,83 @@ function escapeCanvasText(value) {
   })[c]);
 }
 
-async function fetchCanvasKeyVerification() {
-  const response = await fetch(`${API_BASE}/canvas/credentials/verify`, {credentials: 'include'});
-  if (!response.ok) throw new Error('Could not check Canvas key');
-  return response.json();
+// Server timestamps are UTC without a zone marker.
+function formatCanvasTimestamp(value) {
+  if (!value) return '';
+  const date = new Date(String(value).replace(' ', 'T') + (String(value).endsWith('Z') ? '' : 'Z'));
+  return isNaN(date) ? String(value) : date.toLocaleString();
 }
 
-// Show whether the logged-in account's Canvas key works on the header button.
-async function updateCanvasKeyBadge(result = null) {
+// Describe the cached key status. Reads only what the server stored; the key
+// is checked against Canvas only when saved or when "Check key" is clicked.
+function describeCanvasKeyStatus(status) {
+  if (!status?.configured) {
+    return {color: 'var(--danger-color)', text: 'No Canvas key saved for this account'};
+  }
+  if (status.verify_status === 'rejected') {
+    return {
+      color: 'var(--danger-color)',
+      text: 'Canvas rejected this key' + (status.verified_at ? ` (${formatCanvasTimestamp(status.verified_at)})` : '') +
+        '. It may have expired or been rotated.',
+    };
+  }
+  if (status.verify_status === 'ok') {
+    return {color: 'var(--success-color)', text: `Key worked when last checked (${formatCanvasTimestamp(status.verified_at)})`};
+  }
+  return {color: 'var(--warning-color, #d97706)', text: 'Key saved but not yet checked with Canvas'};
+}
+
+// Header indicator for the logged-in account's key, from the database only.
+async function updateCanvasKeyBadge(credentials = null) {
   const button = document.getElementById('canvas-settings-btn');
   if (!button) return;
   try {
-    result = result || await fetchCanvasKeyVerification();
+    if (!credentials) {
+      const response = await fetch(`${API_BASE}/canvas/credentials`, {credentials: 'include'});
+      if (!response.ok) return;
+      credentials = (await response.json()).credentials;
+    }
   } catch {
-    button.textContent = 'Canvas';
-    button.title = 'Could not check Canvas key status';
     return;
   }
-  const states = {
-    ok: ['●', 'var(--success-color)', `Canvas key works (Canvas user: ${result.canvas_user?.name || 'unknown'})`],
-    missing: ['●', 'var(--danger-color)', `No Canvas key saved for ${result.username}`],
-    rejected: ['●', 'var(--danger-color)', 'Canvas rejected the saved key; it may have been rotated'],
-  };
-  const [dot, color, title] = result.ok ? states.ok
-    : (states[result.problem] || ['●', 'var(--warning-color, #d97706)', result.message || 'Canvas key could not be checked']);
-  button.innerHTML = `Canvas <span style="color:${color};" aria-hidden="true">${dot}</span>`;
-  button.title = title;
-  button.setAttribute('aria-label', `Canvas settings: ${title}`);
-}
-
-function renderCanvasKeyVerification(result) {
-  const box = document.getElementById('canvas-key-verification');
-  if (!box) return;
-  if (result.ok) {
-    const user = result.canvas_user || {};
-    const who = [user.name, user.login_id && `(${user.login_id})`].filter(Boolean).join(' ');
-    box.style.color = 'var(--success-color)';
-    box.innerHTML = `Key works. Canvas sees it as <strong>${escapeCanvasText(who || 'an unnamed user')}</strong>.`;
-  } else {
-    box.style.color = 'var(--danger-color)';
-    box.textContent = result.message || 'The Canvas key could not be verified.';
-  }
+  const {color, text} = describeCanvasKeyStatus(credentials.production);
+  button.innerHTML = `Canvas <span style="color:${color};" aria-hidden="true">●</span>`;
+  button.title = `${currentUser?.username || 'This account'}: ${text}`;
+  button.setAttribute('aria-label', `Canvas settings. ${button.title}`);
 }
 
 async function checkCanvasKeyNow() {
-  const box = document.getElementById('canvas-key-verification');
+  const box = document.getElementById('canvas-key-status');
+  const error = document.getElementById('canvas-settings-error');
   if (box) {
     box.style.color = 'var(--gray-700)';
     box.textContent = 'Checking key with Canvas…';
   }
+  error.style.display = 'none';
   try {
-    const result = await fetchCanvasKeyVerification();
-    renderCanvasKeyVerification(result);
-    updateCanvasKeyBadge(result);
+    const response = await fetch(`${API_BASE}/canvas/credentials/verify`, {method: 'POST', credentials: 'include'});
+    if (!response.ok) throw new Error('Could not check Canvas key');
+    const result = await response.json();
+    renderCanvasKeyCheckResult(result, result.credentials);
   } catch (err) {
-    if (box) {
-      box.style.color = 'var(--danger-color)';
-      box.textContent = err.message;
-    }
+    error.textContent = err.message;
+    error.style.display = 'block';
   }
+}
+
+function renderCanvasKeyCheckResult(result, credentials) {
+  const box = document.getElementById('canvas-key-status');
+  updateCanvasKeyBadge(credentials);
+  if (!box) return;
+  // Outages leave the cached status alone, so report them separately.
+  if (result && !result.ok && !['missing', 'rejected'].includes(result.problem)) {
+    box.style.color = 'var(--warning-color, #d97706)';
+    box.textContent = result.message || 'Could not check the key with Canvas.';
+    return;
+  }
+  const {color, text} = describeCanvasKeyStatus(credentials.production);
+  box.style.color = color;
+  box.textContent = text;
 }
 
 function canvasEnvironmentLabel(environment) {
@@ -87,16 +105,17 @@ async function loadCanvasCredentialSettings() {
     const {credentials, canvas_url} = await response.json();
     form.innerHTML = ['production'].map((environment) => {
       const status = credentials[environment];
-      const detail = status.configured
-        ? `Configured${status.updated_at ? ` · last updated ${new Date(status.updated_at).toLocaleString()}` : ''}`
-        : 'Not configured';
+      const {color, text} = describeCanvasKeyStatus(status);
+      const saved = status.configured && status.updated_at
+        ? `<p style="margin:0 0 6px; color:var(--gray-700);">Saved ${escapeCanvasText(formatCanvasTimestamp(status.updated_at))}</p>`
+        : '';
       return `
         <form data-canvas-environment="${environment}" style="background:white; border:1px solid var(--gray-300); border-radius:8px; padding:18px; margin-bottom:14px;">
           <h3 style="margin:0 0 6px;">Canvas API key</h3>
           <p>Grader account: <strong>${escapeCanvasText(currentUser?.username || 'unknown')}</strong> · keys are saved per account</p>
           <p>Canvas URL: <span id="canvas-settings-url"></span></p>
-          <p style="margin:0 0 6px; color:${status.configured ? 'var(--gray-700)' : 'var(--danger-color)'};">${detail}</p>
-          ${status.configured ? '<p id="canvas-key-verification" style="margin:0 0 12px;"></p>' : ''}
+          ${saved}
+          <p id="canvas-key-status" style="margin:0 0 12px; color:${color};">${escapeCanvasText(text)}</p>
           <label style="display:block; margin-bottom:8px;">Canvas API key
             <textarea name="api_key" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Paste a new key to save or replace it" style="display:block; width:100%; margin-top:4px; box-sizing:border-box; resize:vertical; font-family:monospace;" aria-label="Canvas API key"></textarea>
           </label>
@@ -113,11 +132,7 @@ async function loadCanvasCredentialSettings() {
       keyForm.querySelector('[data-remove-canvas-key]')?.addEventListener('click', removeCanvasCredential);
       keyForm.querySelector('[data-check-canvas-key]')?.addEventListener('click', checkCanvasKeyNow);
     });
-    if (credentials.production?.configured) {
-      checkCanvasKeyNow();
-    } else {
-      updateCanvasKeyBadge();
-    }
+    updateCanvasKeyBadge(credentials);
   } catch (err) {
     error.textContent = err.message;
     error.style.display = 'block';
@@ -138,7 +153,9 @@ async function saveCanvasCredential(event) {
       body: JSON.stringify({environment: form.dataset.canvasEnvironment, api_key: apiKey}),
     });
     if (!response.ok) throw new Error((await response.json()).detail || 'Could not save Canvas API key');
+    const {credentials, verification} = await response.json();
     await loadCanvasCredentialSettings();
+    renderCanvasKeyCheckResult(verification, credentials);
   } catch (err) {
     error.textContent = err.message;
     error.style.display = 'block';
@@ -156,6 +173,7 @@ async function removeCanvasCredential(event) {
     });
     if (!response.ok) throw new Error((await response.json()).detail || 'Could not remove Canvas API key');
     await loadCanvasCredentialSettings();
+    updateCanvasKeyBadge();
   } catch (err) {
     error.textContent = err.message;
     error.style.display = 'block';

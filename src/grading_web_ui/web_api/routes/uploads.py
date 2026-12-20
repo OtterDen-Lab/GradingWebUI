@@ -1329,7 +1329,7 @@ async def process_exam_names(
             session_id,
             roster_exc
           )
-        session_data["canvas_roster_error"] = canvas_error_message(roster_exc)
+        session_data["canvas_roster_error"] = canvas_error_message(roster_exc, credential_user_id)
         session_repo.update_metadata(session_id, session_data)
 
     submission_repo = SubmissionRepository()
