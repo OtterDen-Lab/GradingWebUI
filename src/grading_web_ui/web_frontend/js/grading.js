@@ -1376,8 +1376,21 @@ function renderOverallProgressFromStats(stats) {
             const segmentFill = document.createElement('div');
             segmentFill.className = 'problem-progress-segment-fill';
             segmentFill.style.width = `${gradedPercentWithin}%`;
-
             segment.appendChild(segmentFill);
+
+            // Upcoming problems: show predicted blanks at the right end of the segment.
+            if (ps.problem_number > Number(currentProblemNumber)) {
+                const remaining = Math.max(ps.num_total - gradedCount, 0);
+                const predictedBlank = Math.min(
+                    Math.max(ps.num_predicted_blank_remaining || 0, 0), remaining);
+                if (predictedBlank > 0) {
+                    const blankStrip = document.createElement('div');
+                    blankStrip.className = 'problem-progress-segment-blank';
+                    blankStrip.style.width = `${clampPercent((predictedBlank / ps.num_total) * 100)}%`;
+                    segment.appendChild(blankStrip);
+                }
+            }
+
             segmentContainer.appendChild(segment);
 
             cumulativeTotal += ps.num_total;
@@ -1425,7 +1438,7 @@ function renderOverallProgressFromStats(stats) {
         : 0;
     const untriagedCount = Math.max(currentProblemStats.num_total - gradedCount - triagedCount, 0);
     const blankUngradedCount = Math.min(
-        Math.max(currentProblemStats.num_blank_ungraded || 0, 0),
+        Math.max(currentProblemStats.num_predicted_blank_remaining || 0, 0),
         untriagedCount
     );
 

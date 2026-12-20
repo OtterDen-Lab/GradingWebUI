@@ -237,6 +237,8 @@ class ProblemStatsResponse(BaseModel):
   pct_blank: Optional[float]  # Percentage of submissions marked as blank
   num_blank: int = 0  # Number of graded submissions marked as blank
   num_blank_ungraded: int = 0  # Number of ungraded submissions marked as blank
+  # Ungraded responses predicted blank (AI judgment, else heuristic flag)
+  num_predicted_blank_remaining: int = 0
   num_ai_blank: int = 0
   num_ai_analyzed: int = 0
   num_ai_blank_remaining: int = 0

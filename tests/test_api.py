@@ -3187,3 +3187,23 @@ def test_problem_counts_estimate_ungraded_responses_left_to_grade(client):
 
   counts = ProblemRepository().get_counts_for_problem_number(session_id, 1)
   assert counts["ungraded_likely_nonblank"] == 3
+
+
+def test_session_stats_report_predicted_blank_remaining(client):
+  """Progress bar needs predicted (not manual) blanks among ungraded responses."""
+  session_id = create_test_session(client, "Predicted Blank Stats")
+  cases = [(True, True), (True, None), (False, True), (True, False), (False, None)]
+  for index, (is_blank, ai_blank) in enumerate(cases, start=1):
+    _, problem_id = seed_submission_with_problem(
+      session_id, document_id=index, student_name=f"Student {index}",
+      is_blank=is_blank, max_points=4.0)
+    with get_db_connection() as conn:
+      conn.execute(
+        "UPDATE problems SET transcription_is_blank = ? WHERE id = ?",
+        (None if ai_blank is None else int(ai_blank), problem_id))
+
+  response = client.get(f"/api/sessions/{session_id}/stats")
+  assert response.status_code == 200
+  row = next(ps for ps in response.json()["problem_stats"] if ps["problem_number"] == 1)
+  assert row["num_predicted_blank_remaining"] == 3
+  assert row["num_blank_ungraded"] == 0

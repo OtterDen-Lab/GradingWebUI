@@ -328,6 +328,16 @@ header h1 {
     transition: width 0.25s ease;
 }
 
+.problem-progress-segment-blank {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 100%;
+    background: linear-gradient(90deg, #fbbf24, #f59e0b);
+    opacity: 0.75;
+    transition: width 0.25s ease;
+}
+
 .current-problem-window {
     position: absolute;
     top: 0;

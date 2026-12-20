@@ -837,6 +837,8 @@ async def get_session_stats(
         pct_blank=pct_blank,
         num_blank=num_blank,
         num_blank_ungraded=num_blank_ungraded,
+        num_predicted_blank_remaining=max(
+          (num_total - num_graded) - counts["ungraded_likely_nonblank"], 0),
         num_ai_blank=counts["ai_blank"],
         num_ai_analyzed=counts["ai_analyzed"],
         num_ai_blank_remaining=counts["ungraded_ai_blank"],
