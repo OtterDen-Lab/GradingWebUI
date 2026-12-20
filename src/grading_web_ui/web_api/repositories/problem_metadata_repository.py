@@ -61,8 +61,7 @@ class ProblemMetadataRepository(BaseRepository):
     self,
     session_id: int,
     metadata_rows: List[Dict],
-    clear_default_feedback: bool = False,
-    clear_ai_grading_notes: bool = False
+    clear_default_feedback: bool = False
   ) -> int:
     """
     Insert metadata rows for a target session.
@@ -92,7 +91,7 @@ class ProblemMetadataRepository(BaseRepository):
             row.get("grading_rubric"),
             None if clear_default_feedback else row.get("default_feedback"),
             row.get("default_feedback_threshold", 100.0),
-            None if clear_ai_grading_notes else row.get("ai_grading_notes"),
+            row.get("ai_grading_notes"),
             row.get("grading_mode", "calculation"),
             row.get("subjective_buckets_json"),
             row.get("updated_at"),
@@ -267,28 +266,6 @@ class ProblemMetadataRepository(BaseRepository):
           updated_at = CURRENT_TIMESTAMP
       """, (session_id, problem_number, grading_mode, buckets_json))
 
-  def get_ai_grading_notes(self, session_id: int,
-                           problem_number: int) -> Optional[str]:
-    """
-    Get AI grading notes for a problem.
-
-    Args:
-      session_id: Session primary key
-      problem_number: Problem number
-
-    Returns:
-      Notes text or None if not set
-    """
-    with self._get_connection() as conn:
-      cursor = conn.cursor()
-      cursor.execute("""
-        SELECT ai_grading_notes FROM problem_metadata
-        WHERE session_id = ? AND problem_number = ?
-      """, (session_id, problem_number))
-
-      row = cursor.fetchone()
-      return row["ai_grading_notes"] if row else None
-
   def upsert_question_text(self, session_id: int, problem_number: int,
                           question_text: str) -> None:
     """
@@ -308,67 +285,6 @@ class ProblemMetadataRepository(BaseRepository):
         DO UPDATE SET question_text = excluded.question_text,
                      updated_at = CURRENT_TIMESTAMP
       """, (session_id, problem_number, question_text))
-
-  def upsert_ai_grading_notes(self, session_id: int, problem_number: int,
-                              notes: str) -> None:
-    """
-    Insert or update AI grading notes for a problem.
-
-    Args:
-      session_id: Session primary key
-      problem_number: Problem number
-      notes: Instructional notes for AI grading
-    """
-    with self._get_connection() as conn:
-      cursor = conn.cursor()
-      cursor.execute("""
-        INSERT INTO problem_metadata (session_id, problem_number, ai_grading_notes)
-        VALUES (?, ?, ?)
-        ON CONFLICT(session_id, problem_number)
-        DO UPDATE SET ai_grading_notes = excluded.ai_grading_notes,
-                     updated_at = CURRENT_TIMESTAMP
-      """, (session_id, problem_number, notes))
-
-  def get_grading_rubric(self, session_id: int, problem_number: int) -> Optional[str]:
-    """
-    Get grading rubric for a problem.
-
-    Args:
-      session_id: Session primary key
-      problem_number: Problem number
-
-    Returns:
-      Grading rubric (JSON string) or None if not set
-    """
-    with self._get_connection() as conn:
-      cursor = conn.cursor()
-      cursor.execute("""
-        SELECT grading_rubric FROM problem_metadata
-        WHERE session_id = ? AND problem_number = ?
-      """, (session_id, problem_number))
-
-      row = cursor.fetchone()
-      return row["grading_rubric"] if row else None
-
-  def upsert_grading_rubric(self, session_id: int, problem_number: int,
-                           grading_rubric: str) -> None:
-    """
-    Insert or update grading rubric for a problem.
-
-    Args:
-      session_id: Session primary key
-      problem_number: Problem number
-      grading_rubric: Grading rubric (typically JSON string)
-    """
-    with self._get_connection() as conn:
-      cursor = conn.cursor()
-      cursor.execute("""
-        INSERT INTO problem_metadata (session_id, problem_number, grading_rubric)
-        VALUES (?, ?, ?)
-        ON CONFLICT(session_id, problem_number)
-        DO UPDATE SET grading_rubric = excluded.grading_rubric,
-                     updated_at = CURRENT_TIMESTAMP
-      """, (session_id, problem_number, grading_rubric))
 
   def delete_by_session(self, session_id: int) -> int:
     """
