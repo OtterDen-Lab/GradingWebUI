@@ -256,6 +256,20 @@ def test_create_session(client):
   assert data["status"] == "preprocessing"
   assert data["qr_scan_enabled"] is False
   assert data["qr_scan_max_dpi"] == 300
+  assert data["llm_blank_detection_enabled"] is True
+
+
+def test_session_without_llm_blank_flag_defaults_enabled(client):
+  """Sessions predating the flag should report AI blank detection as on."""
+  session_id = create_test_session(client)
+  repo = SessionRepository()
+  metadata = repo.get_metadata(session_id)
+  metadata.pop("llm_blank_detection_enabled")
+  repo.update_metadata(session_id, metadata)
+
+  response = client.get(f"/api/sessions/{session_id}")
+  assert response.status_code == 200
+  assert response.json()["llm_blank_detection_enabled"] is True
 
 
 def test_create_session_accepts_qr_scan_settings(client):

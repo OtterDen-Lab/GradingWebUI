@@ -442,7 +442,7 @@ def session_to_response(session: GradingSession) -> SessionResponse:
     ai_enabled = bool(session.metadata.get("ai_name_extraction"))
   qr_scan_enabled = DEFAULT_QR_SCAN_ENABLED
   qr_scan_max_dpi = DEFAULT_QR_SCAN_MAX_DPI
-  llm_blank_detection_enabled = False
+  llm_blank_detection_enabled = True
   if session.metadata:
     if QR_SCAN_ENABLED_KEY in session.metadata:
       qr_scan_enabled = _parse_bool_metadata_value(
@@ -453,7 +453,7 @@ def session_to_response(session: GradingSession) -> SessionResponse:
     if isinstance(raw_qr_scan_max_dpi, int):
       qr_scan_max_dpi = raw_qr_scan_max_dpi
     llm_blank_detection_enabled = _parse_bool_metadata_value(
-      session.metadata.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=False)
+      session.metadata.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True)
   session_name = None
   if session.metadata and session.metadata.get("session_name"):
     session_name = session.metadata.get("session_name")

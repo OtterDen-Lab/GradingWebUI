@@ -1623,7 +1623,7 @@ async def process_exam_splits(
     )
     qr_prescan_steps_per_region = len(qr_prescan_dpi_steps)
     handwriting_steps_per_region = int(_parse_bool_value(
-      session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=False))
+      session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True))
     total_steps = len(file_paths_to_process) * (
       1 + regions_per_exam * (
         qr_prescan_steps_per_region + handwriting_steps_per_region)
@@ -1674,7 +1674,7 @@ async def process_exam_splits(
       name_rect=name_rect,
       qr_prescan_dpi_steps=qr_prescan_dpi_steps,
       handwriting_analysis_enabled=_parse_bool_value(
-        session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=False),
+        session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True),
       handwriting_user_id=session_data.get("canvas_credential_user_id")
     )
     loop = asyncio.get_event_loop()
@@ -1774,7 +1774,7 @@ async def process_exam_splits(
       # populated the same cached fields used by the manual batch action.
 
     if _parse_bool_value(
-        session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=False):
+        session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True):
       analysis_user_id = session_data.get("canvas_credential_user_id")
       if analysis_user_id is None:
         log.warning("Skipping automatic handwriting analysis for session %s: no settings user", session_id)
