@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..auth import get_current_user, require_instructor
-from ..services import model_settings
+from ..services import model_latency, model_settings
 
 router = APIRouter()
 
@@ -29,6 +29,12 @@ async def get_models(current_user: dict = Depends(get_current_user)):
     raise HTTPException(status_code=502, detail=f"Could not retrieve provider models: {error}") from error
 
 
+@router.get("/latency/handwriting")
+async def get_handwriting_latency(current_user: dict = Depends(require_instructor)):
+  """All-time handwriting transcription latency percentiles per model."""
+  return {"rows": model_latency.handwriting_summary()}
+
+
 @router.put("/system")
 async def update_system_settings(request: DefaultModelUpdate,
                                  current_user: dict = Depends(require_instructor)):
@@ -38,6 +44,7 @@ async def update_system_settings(request: DefaultModelUpdate,
   except ValueError as error:
     raise HTTPException(status_code=400, detail=str(error)) from error
   return {"default_model": model_settings.get_default_model(current_user["user_id"])}
+
 
 @router.put("/me")
 async def update_my_settings(request: DefaultModelUpdate,

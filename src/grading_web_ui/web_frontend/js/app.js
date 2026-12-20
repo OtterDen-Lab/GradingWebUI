@@ -178,6 +178,7 @@ function updateUserDisplay() {
         document.getElementById('ai-settings-btn').onclick = () => {
             navigateToSection('ai-settings-section');
             loadAIModelSettings();
+            loadHandwritingLatency();
         };
         if (currentUser.role === 'instructor' && typeof updateCanvasKeyBadge === 'function') {
             updateCanvasKeyBadge();
