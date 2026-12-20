@@ -5,6 +5,7 @@ import asyncio
 import base64
 import csv
 import io
+import json
 import os
 import time
 from pathlib import Path
@@ -18,7 +19,6 @@ from grading_web_ui.web_api.database import get_db_connection
 from grading_web_ui.web_api.repositories.session_repository import SessionRepository
 from grading_web_ui.web_api.repositories.problem_metadata_repository import ProblemMetadataRepository
 from grading_web_ui.web_api.repositories.feedback_tag_repository import FeedbackTagRepository
-from grading_web_ui.web_api.repositories.problem_stats_repository import ProblemStatsRepository
 from grading_web_ui.web_api.repositories.session_assignment_repository import SessionAssignmentRepository
 from grading_web_ui.web_api.repositories import with_transaction
 from grading_web_ui.web_api.domain.submission import Submission
@@ -694,14 +694,12 @@ def test_delete_session_with_dependent_rows(client):
       "max_points": 10.0
     }],
   )
-  ProblemStatsRepository().bulk_insert_for_session(
-    session_id,
-    [{
-      "problem_number": 1,
-      "num_total": 1,
-      "num_graded": 0
-    }],
-  )
+  # problem_stats is no longer written, but older databases still have rows
+  # that session deletion must clean up.
+  with get_db_connection() as conn:
+    conn.execute(
+      "INSERT INTO problem_stats (session_id, problem_number, num_graded, num_total) "
+      "VALUES (?, 1, 0, 1)", (session_id, ))
   FeedbackTagRepository().bulk_insert_for_session(
     session_id,
     [{
@@ -2454,8 +2452,8 @@ def test_encryption_key_test_endpoint_handles_invalid_payload(client):
   assert response.json().get("status") == "failed"
 
 
-def test_session_export_includes_stats_metadata_and_tags(client):
-  """Session export should include problem_stats, problem_metadata, and feedback_tags."""
+def test_session_export_includes_metadata_and_tags(client):
+  """Session export should include problem_metadata and feedback_tags."""
   session_id = create_test_session(client, "Export Coverage Test")
   seed_submission_with_problem(session_id,
                                file_hash="hash-export-1",
@@ -2463,17 +2461,6 @@ def test_session_export_includes_stats_metadata_and_tags(client):
                                score=4.0,
                                feedback="nice work")
 
-  ProblemStatsRepository().bulk_insert_for_session(
-    session_id,
-    [{
-      "problem_number": 1,
-      "avg_score": 4.0,
-      "min_score": 4.0,
-      "max_score": 4.0,
-      "num_graded": 1,
-      "num_total": 1,
-    }],
-  )
   ProblemMetadataRepository().bulk_insert_for_session(
     session_id,
     [{
@@ -2497,8 +2484,7 @@ def test_session_export_includes_stats_metadata_and_tags(client):
   assert export_response.status_code == 200
   payload = export_response.json()
   assert payload["session"]["id"] == session_id
-  assert len(payload["problem_stats"]) == 1
-  assert payload["problem_stats"][0]["problem_number"] == 1
+  assert "problem_stats" not in payload
   assert len(payload["problem_metadata"]) == 1
   assert payload["problem_metadata"][0]["problem_number"] == 1
   assert len(payload["feedback_tags"]) == 1
@@ -3029,3 +3015,36 @@ def test_handwriting_latency_endpoint_summarizes_recorded_events(client):
     "provider": "bifrost", "model_id": "vision", "server_name": None,
     "samples": 2, "failures": 1, "p50_ms": 100.0, "p90_ms": 300.0,
   }]
+
+
+def test_session_import_round_trips_and_ignores_legacy_problem_stats(client):
+  """Old checkpoints carry a problem_stats list; import must accept and ignore it."""
+  session_id = create_test_session(client, "Import Round Trip")
+  seed_submission_with_problem(session_id,
+                               file_hash="hash-import-1",
+                               graded=True,
+                               score=4.0,
+                               feedback="nice work")
+  export_payload = client.get(f"/api/sessions/{session_id}/export").json()
+  export_payload["problem_stats"] = [{
+    "problem_number": 1, "avg_score": 99.0, "num_graded": 1, "num_total": 1,
+  }]
+
+  response = client.post(
+    "/api/sessions/import",
+    files={"file": ("checkpoint.json", json.dumps(export_payload), "application/json")})
+  assert response.status_code == 200, response.text
+  new_session_id = response.json()["session_id"]
+  assert new_session_id != session_id
+  assert response.json()["submissions_imported"] == 1
+
+  with get_db_connection() as conn:
+    legacy_rows = conn.execute(
+      "SELECT COUNT(*) AS count FROM problem_stats WHERE session_id = ?",
+      (new_session_id, )).fetchone()["count"]
+  assert legacy_rows == 0
+
+  stats = client.get(f"/api/sessions/{new_session_id}/stats").json()
+  problem_one = next(ps for ps in stats["problem_stats"] if ps["problem_number"] == 1)
+  assert problem_one["avg_score"] == 4.0
+  assert problem_one["num_graded"] == 1
