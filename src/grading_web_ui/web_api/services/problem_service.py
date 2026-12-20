@@ -4,10 +4,8 @@ Handles operations on individual problems like image extraction.
 """
 import base64
 import io
-import json
 import logging
 import math
-from pathlib import Path
 from typing import Tuple, Optional, Dict
 import fitz  # PyMuPDF
 from PIL import Image
@@ -23,48 +21,6 @@ class ProblemService:
   def __init__(self):
     self.problem_repo = ProblemRepository()
     self.submission_repo = SubmissionRepository()
-
-  def get_problem_image(self, problem_id: int, dpi: int = 150) -> str:
-    """
-    Extract and return the image for a specific problem.
-
-    Args:
-        problem_id: The problem ID
-        dpi: Resolution for image extraction (default 150)
-
-    Returns:
-        Base64 encoded PNG image
-    """
-    problem = self.problem_repo.get_by_id(problem_id)
-    if not problem:
-      raise ValueError(f"Problem {problem_id} not found")
-
-    submission = self.submission_repo.get_by_id(problem.submission_id)
-    if not submission:
-      raise ValueError(
-        f"Submission {problem.submission_id} not found for problem {problem_id}"
-      )
-
-    if not submission.exam_pdf_data:
-      raise ValueError(
-        f"No PDF data for submission {submission.id} (problem {problem_id})")
-
-    # Parse region coordinates
-    region_coords = json.loads(problem.region_coords)
-
-    # Extract image using coordinates
-    return self.extract_image_from_pdf_data(
-      pdf_base64=submission.exam_pdf_data,
-      page_number=region_coords["page_number"],
-      region_y_start=region_coords["region_y_start"],
-      region_y_end=region_coords["region_y_end"],
-      end_page_number=region_coords.get("end_page_number"),
-      end_region_y=region_coords.get("end_region_y"),
-      region_y_start_pct=region_coords.get("region_y_start_pct"),
-      region_y_end_pct=region_coords.get("region_y_end_pct"),
-      end_region_y_pct=region_coords.get("end_region_y_pct"),
-      page_transforms=region_coords.get("page_transforms"),
-      dpi=dpi)
 
   def extract_image_from_pdf_data(
       self,

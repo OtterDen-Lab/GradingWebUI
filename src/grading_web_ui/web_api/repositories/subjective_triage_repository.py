@@ -161,16 +161,3 @@ class SubjectiveTriageRepository(BaseRepository):
         ORDER BY st.problem_id
       """, (session_id, problem_number))
       return [int(row["problem_id"]) for row in cursor.fetchall()]
-
-  def clear_for_problem_ids(self, problem_ids: List[int]) -> int:
-    """Remove triage assignments for the provided problem ids."""
-    if not problem_ids:
-      return 0
-    with self._get_connection() as conn:
-      cursor = conn.cursor()
-      placeholders = ",".join("?" for _ in problem_ids)
-      cursor.execute(f"""
-        DELETE FROM subjective_triage
-        WHERE problem_id IN ({placeholders})
-      """, tuple(problem_ids))
-      return int(cursor.rowcount or 0)

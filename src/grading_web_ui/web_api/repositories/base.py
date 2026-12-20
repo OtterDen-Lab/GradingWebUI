@@ -62,26 +62,6 @@ class BaseRepository(ABC, Generic[T]):
       with get_db_connection() as conn:
         yield conn
 
-  def with_connection(self, conn: sqlite3.Connection) -> 'BaseRepository[T]':
-    """
-    Return new repository instance using provided connection.
-
-    Used for transaction control across multiple repositories.
-
-    Args:
-      conn: Database connection to use
-
-    Returns:
-      New repository instance with shared connection
-
-    Example:
-      with get_db_connection() as conn:
-        session_repo = SessionRepository().with_connection(conn)
-        submission_repo = SubmissionRepository().with_connection(conn)
-        # Both use same connection/transaction
-    """
-    return self.__class__(conn)
-
   @abstractmethod
   def _row_to_domain(self, row: sqlite3.Row) -> T:
     """

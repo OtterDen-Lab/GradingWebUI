@@ -58,30 +58,3 @@ class Submission:
   def is_matched(self) -> bool:
     """Check if submission is matched to a Canvas student."""
     return self.canvas_user_id is not None
-
-  def is_graded(self) -> bool:
-    """Check if all problems are graded."""
-    if not self.problems:
-      return False
-    return all(p.graded for p in self.problems)
-
-  def get_ungraded_count(self) -> int:
-    """Count ungraded problems."""
-    if not self.problems:
-      return 0
-    return sum(1 for p in self.problems if not p.graded)
-
-  def calculate_total_score(self) -> float:
-    """Calculate total score from problems (in-memory)."""
-    if not self.problems:
-      return 0.0
-    return sum(p.score or 0.0 for p in self.problems if p.graded)
-
-  def get_display_name_or_fallback(self) -> str:
-    """Get best available name for display."""
-    return (
-      self.display_name
-      or self.student_name
-      or self.approximate_name
-      or f"Document {self.document_id}"
-    )

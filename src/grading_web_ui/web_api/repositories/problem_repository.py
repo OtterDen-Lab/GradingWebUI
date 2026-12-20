@@ -922,44 +922,6 @@ class ProblemRepository(BaseRepository[Problem]):
       )
       return cursor.fetchone()[0]
 
-  def get_all_for_problem_number(self, session_id: int,
-                                 problem_number: int,
-                                 graded_only: bool = False) -> List[Problem]:
-    """
-    Get all instances of a specific problem number.
-
-    Used for statistics and AI grading.
-
-    Args:
-      session_id: Session primary key
-      problem_number: Problem number
-      graded_only: Only return graded problems
-
-    Returns:
-      List of Problem objects
-    """
-    with self._get_connection() as conn:
-      if graded_only:
-        return self._execute_and_fetch_all(
-          conn,
-          """
-          SELECT * FROM problems
-          WHERE session_id = ? AND problem_number = ? AND graded = 1
-          ORDER BY submission_id
-          """,
-          (session_id, problem_number)
-        )
-      else:
-        return self._execute_and_fetch_all(
-          conn,
-          """
-          SELECT * FROM problems
-          WHERE session_id = ? AND problem_number = ?
-          ORDER BY submission_id
-          """,
-          (session_id, problem_number)
-        )
-
   def get_graded_with_student_names(self, session_id: int, problem_number: int,
                                      limit: int = 20, offset: int = 0) -> tuple[List[dict], int]:
     """

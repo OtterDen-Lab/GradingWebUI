@@ -49,29 +49,6 @@ async def get_current_user(
 
 
 # Optional user (for public endpoints that can work with/without auth)
-async def get_current_user_optional(
-  auth_session_id: Optional[str] = Cookie(None, alias="auth_session_id")
-) -> Optional[dict]:
-  """
-  Get current user if authenticated, None otherwise.
-
-  Use this for endpoints that work differently based on auth status
-  but don't require authentication.
-
-  Args:
-    auth_session_id: Session ID from cookie
-
-  Returns:
-    dict: User info if authenticated, None otherwise
-  """
-  if not auth_session_id:
-    return None
-
-  auth_service = AuthService()
-  with get_db_connection() as conn:
-    return auth_service.validate_session(auth_session_id, conn)
-
-
 # Role checking
 def require_role(allowed_roles: List[str]):
   """

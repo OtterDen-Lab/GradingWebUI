@@ -307,27 +307,6 @@ class SubmissionRepository(BaseRepository[Submission]):
 
       return {row[0] for row in cursor.fetchall()}
 
-  def get_unmatched(self, session_id: int) -> List[Submission]:
-    """
-    Get submissions without Canvas student match.
-
-    Args:
-      session_id: Session primary key
-
-    Returns:
-      List of unmatched Submission objects
-    """
-    with self._get_connection() as conn:
-      return self._execute_and_fetch_all(
-        conn,
-        """
-        SELECT * FROM submissions
-        WHERE session_id = ? AND canvas_user_id IS NULL
-        ORDER BY document_id
-        """,
-        (session_id,)
-      )
-
   def update_match(self, submission_id: int, canvas_user_id: int,
                    student_name: str) -> None:
     """

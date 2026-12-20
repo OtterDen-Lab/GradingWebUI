@@ -14,10 +14,6 @@ class CanvasCredentialsError(ValueError):
   """Raised when a user's Canvas credentials cannot be used."""
 
 
-def environment_name(use_prod: bool) -> str:
-  return "production" if use_prod else "development"
-
-
 def _fernet() -> Fernet:
   secret = os.getenv("CANVAS_CREDENTIAL_ENCRYPTION_KEY", "").strip()
   if not secret:

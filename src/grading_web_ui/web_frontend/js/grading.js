@@ -36,7 +36,6 @@ let statsCompareMode = false;
 let statsCompareSectionFilter = 'all';
 let statsProblemComparisonSortColumn = 'problem';
 let statsProblemComparisonSortDirection = 'asc';
-let problemComparisonSortListenerBound = false;
 
 const DEFAULT_SUBJECTIVE_BUCKETS = [
     { id: 'above_beyond', label: 'Above and beyond', color: '#16a34a' },
@@ -709,71 +708,12 @@ function applyLocalSubjectiveStateUpdate({
 
     subjectiveSettingsByProblem.set(Number(currentProblemNumber), settings);
     currentSubjectiveSettings = settings;
-    renderSubjectiveBucketButtons();
     renderSubjectiveBucketFilter();
     renderSubjectiveBucketHistogram();
     updateSubjectiveFinalizeButton();
     refreshOverallProgressFromCachedStats();
 }
 
-function renderSubjectiveBucketButtons() {
-    const container = document.getElementById('subjective-bucket-buttons');
-    const settings = getCurrentSubjectiveSettings();
-    if (!container) return;
-
-    container.innerHTML = '';
-    if (!settings || !Array.isArray(settings.buckets)) return;
-    const tagMode = isTagMode(settings.grading_mode);
-    let tagUsage = null;
-    if (tagMode) {
-        tagUsage = {};
-        Object.entries(settings.bucket_usage || {}).forEach(([signature, count]) => {
-            const numericCount = Number(count || 0);
-            if (numericCount <= 0) return;
-            parseTagSignature(signature).forEach((tagId) => {
-                tagUsage[tagId] = Number(tagUsage[tagId] || 0) + numericCount;
-            });
-        });
-    }
-
-    settings.buckets.forEach((bucket) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'subjective-bucket-btn';
-        const isSelected = tagMode
-            ? selectedSubjectiveTagIds.has(bucket.id)
-            : selectedSubjectiveBucketId === bucket.id;
-        if (isSelected) {
-            button.classList.add('selected');
-        }
-        const bucketColor = getBucketColor(bucket);
-        button.style.borderColor = bucketColor;
-        if (isSelected) {
-            button.style.boxShadow = `0 0 0 2px ${bucketColor}33`;
-        }
-        const usage = tagMode
-            ? Number(tagUsage?.[bucket.id] || 0)
-            : Number(settings.bucket_usage?.[bucket.id] || 0);
-        button.textContent = usage > 0 ? `${bucket.label} (${usage})` : bucket.label;
-        button.onclick = async () => {
-            if (tagMode) {
-                if (selectedSubjectiveTagIds.has(bucket.id)) {
-                    selectedSubjectiveTagIds.delete(bucket.id);
-                } else {
-                    selectedSubjectiveTagIds.add(bucket.id);
-                }
-            } else {
-                selectedSubjectiveBucketId = bucket.id;
-            }
-            renderSubjectiveBucketButtons();
-            renderSubjectiveBucketHistogram();
-            if (!tagMode && settings.grading_mode === 'subjective' && currentProblem && !currentProblem.graded) {
-                await submitSubjectiveTriage({ triggeredByBucketClick: true });
-            }
-        };
-        container.appendChild(button);
-    });
-}
 
 function renderSubjectiveBucketFilter() {
     const select = document.getElementById('subjective-view-filter');
@@ -920,7 +860,6 @@ function renderSubjectiveBucketHistogram() {
                         selectedSubjectiveTagIds.add(rowData.id);
                     }
                     renderSubjectiveBucketHistogram();
-                    renderSubjectiveBucketButtons();
                     return;
                 }
                 selectedSubjectiveBucketId = rowData.id;
@@ -1200,7 +1139,6 @@ async function saveSubjectiveSettings() {
         selectedSubjectiveBucketId = null;
     }
     renderSubjectiveBucketEditor();
-    renderSubjectiveBucketButtons();
     renderSubjectiveBucketFilter();
     renderSubjectiveBucketHistogram();
     updateSubjectiveFinalizeButton();
@@ -1273,7 +1211,6 @@ function applyGradingModeUI() {
     }
 
     if (isGrouping) {
-        renderSubjectiveBucketButtons();
         renderSubjectiveBucketFilter();
         renderSubjectiveBucketHistogram();
         renderSubjectiveBucketEditor();
@@ -1561,11 +1498,6 @@ document.getElementById('upload-more-btn').addEventListener('click', () => {
         `<strong>Adding exams to:</strong> ${currentSession.assignment_name} - ${currentSession.course_name || `Course ${currentSession.course_id}`}`;
 });
 
-// Setup score sync between slider and input (slider removed, keeping function for compatibility)
-function setupScoreSync() {
-    // Slider has been removed - this function is now a no-op
-    // Kept for compatibility with existing calls
-}
 
 // Setup grading controls
 function setupGradingControls() {
@@ -1591,9 +1523,6 @@ function setupGradingControls() {
     document.getElementById('continue-grading-btn').onclick = () => {
         navigateToSection('grading-section');
     };
-
-    // Initial score sync setup
-    setupScoreSync();
 
     // Max points input handler
     const maxPointsInput = document.getElementById('max-points-input');
@@ -1726,7 +1655,6 @@ function setupGradingControls() {
         try {
             await saveSubjectiveSettings();
             closeSubjectiveBucketDialog();
-            renderSubjectiveBucketButtons();
             renderSubjectiveBucketFilter();
             renderSubjectiveBucketHistogram();
             showNotification('Subjective bucket settings saved.');
@@ -1942,9 +1870,6 @@ function displayCurrentProblem() {
 
     // Update max points from cache
     updateMaxPointsDropdown();
-
-    // Re-attach event listeners
-    setupScoreSync();
 
     // Show/hide "Show Answer" button based on QR data availability
     const showAnswerBtn = document.getElementById('show-answer-btn');
@@ -3309,13 +3234,6 @@ function buildComparisonSummaryTable(leftBundle, rightBundle, leftSummary, right
     `;
 }
 
-function normalizeProblemComparisonSortValue(value) {
-    if (value === null || value === undefined || value === '') {
-        return null;
-    }
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-}
 
 function compareProblemComparisonValues(aValue, bValue, direction = 'asc') {
     const ascending = direction !== 'desc';
@@ -3387,24 +3305,6 @@ function sortProblemComparisonTable(column) {
     void loadStatistics(statsSectionFilter);
 }
 
-function bindProblemComparisonSortControls() {
-    if (problemComparisonSortListenerBound) {
-        return;
-    }
-
-    document.addEventListener('click', (event) => {
-        const header = event.target.closest('#problem-comparison-table th[data-sort]');
-        if (!header) {
-            return;
-        }
-        const column = header.dataset.sort;
-        if (column) {
-            sortProblemComparisonTable(column);
-        }
-    }, true);
-
-    problemComparisonSortListenerBound = true;
-}
 
 function buildProblemComparisonTable(leftBundle, rightBundle) {
     const leftStats = Array.isArray(leftBundle.stats.problem_stats) ? leftBundle.stats.problem_stats : [];
@@ -4777,7 +4677,6 @@ const handwritingBatchOverallLabel = document.getElementById('handwriting-batch-
 const handwritingBatchOverallFill = document.getElementById('handwriting-batch-overall-fill');
 const handwritingBatchTiming = document.getElementById('handwriting-batch-timing');
 const handwritingBatchBuckets = document.getElementById('handwriting-batch-buckets');
-const retryPremiumBtn = document.getElementById('retry-premium-btn');
 let transcriptionModelOptions = null;
 let completedHandwritingBatch = null;
 

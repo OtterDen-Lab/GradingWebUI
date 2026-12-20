@@ -89,24 +89,6 @@ class SessionAssignmentRepository(BaseRepository[SessionAssignment]):
       )
       return [row[0] for row in cursor.fetchall()]
 
-  def get_assigned_users(self, session_id: int) -> List[int]:
-    """
-    Get list of user IDs assigned to a session.
-
-    Args:
-      session_id: Grading session ID
-
-    Returns:
-      List of user IDs
-    """
-    with self._get_connection() as conn:
-      cursor = conn.cursor()
-      cursor.execute(
-        "SELECT user_id FROM session_assignments WHERE session_id = ?",
-        (session_id,)
-      )
-      return [row[0] for row in cursor.fetchall()]
-
   def get_assignments_for_session(self, session_id: int) -> List[SessionAssignment]:
     """
     Get full assignment details for a session.
@@ -159,22 +141,4 @@ class SessionAssignmentRepository(BaseRepository[SessionAssignment]):
         conn,
         "SELECT * FROM session_assignments WHERE session_id = ?",
         (session_id,)
-      )
-
-  def get_assignments_for_user(self,
-                                user_id: int) -> List[SessionAssignment]:
-    """
-    Get all assignments for a user.
-
-    Args:
-      user_id: User ID
-
-    Returns:
-      List of SessionAssignment objects
-    """
-    with self._get_connection() as conn:
-      return self._execute_and_fetch_all(
-        conn,
-        "SELECT * FROM session_assignments WHERE user_id = ?",
-        (user_id,)
       )
