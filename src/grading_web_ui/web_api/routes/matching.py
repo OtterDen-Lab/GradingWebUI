@@ -227,6 +227,7 @@ async def get_all_submissions(
       "student_name": sub.student_name,
       "canvas_user_id": sub.canvas_user_id,
       "suggested_canvas_user_id": sub.suggested_canvas_user_id,
+      "suggestion_confidence": sub.suggestion_confidence,
       "is_matched": sub.is_matched()
     })
 

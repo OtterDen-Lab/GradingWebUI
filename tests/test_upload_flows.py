@@ -582,6 +582,9 @@ def test_process_exam_names_keeps_high_confidence_names_as_suggestions(
     def __init__(self, name_rect=None, **kwargs):
       pass
 
+    def extract_name_image(self, pdf_path):
+      return "name-image-base64"
+
     def extract_name(self, pdf_path, student_names=None):
       return "Ethan Peregoy", "name-image-base64"
 
@@ -658,6 +661,9 @@ def test_process_exam_names_continues_when_canvas_roster_lookup_fails(
     def __init__(self, name_rect=None, **kwargs):
       pass
 
+    def extract_name_image(self, pdf_path):
+      return "name-image-base64"
+
     def extract_name(self, pdf_path, student_names=None):
       return "Unreadable Name", "name-image-base64"
 
@@ -727,6 +733,9 @@ def test_process_exam_names_auto_match_does_not_reuse_student(
 
     def __init__(self, name_rect=None, **kwargs):
       pass
+
+    def extract_name_image(self, pdf_path):
+      return "name-image-base64"
 
     def extract_name(self, pdf_path, student_names=None):
       return "Ethan Peregoy", "name-image-base64"

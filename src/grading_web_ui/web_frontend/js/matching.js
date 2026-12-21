@@ -179,8 +179,10 @@ function renderMatchingList() {
     // suggestions to verify, with confirmed matches out of the way last.
     const submissionsByReviewState = [...allSubmissions].sort((left, right) => {
         const state = (submission) => {
-            if (submission.is_matched) return 2;
-            if (submission.suggested_canvas_user_id) return 1;
+            if (submission.is_matched) return 3;
+            if (submission.suggested_canvas_user_id) {
+                return submission.suggestion_confidence === 'low' ? 1 : 2;
+            }
             return 0;
         };
         return state(left) - state(right)
@@ -191,13 +193,19 @@ function renderMatchingList() {
         const suggestedStudent = !submission.is_matched && submission.suggested_canvas_user_id
             ? allStudents.find((student) => student.user_id === submission.suggested_canvas_user_id)
             : null;
+        const lowConfidence = Boolean(suggestedStudent)
+            && submission.suggestion_confidence === 'low';
         const statusClass = submission.is_matched
             ? 'matched'
-            : suggestedStudent ? 'soft-matched' : 'unmatched';
+            : suggestedStudent
+                ? (lowConfidence ? 'soft-matched low-confidence' : 'soft-matched')
+                : 'unmatched';
         const statusLabel = submission.is_matched
             ? `✓ Confirmed match: ${submission.student_name}`
             : suggestedStudent
-                ? `✓ AI suggestion: ${getStudentDisplayLabel(suggestedStudent)} — review and confirm`
+                ? (lowConfidence
+                    ? `? Lower-confidence guess: ${getStudentDisplayLabel(suggestedStudent)} — chosen from the students left over; check carefully`
+                    : `✓ AI suggestion: ${getStudentDisplayLabel(suggestedStudent)} — review and confirm`)
                 : 'No AI suggestion — select a student';
 
         html += `
@@ -538,6 +546,7 @@ async function confirmSubmissionMatch(submissionId) {
             submission.canvas_user_id = null;
             submission.student_name = null;
             submission.suggested_canvas_user_id = null;
+            submission.suggestion_confidence = null;
             select.disabled = false;
 
             const row = document.querySelector(`.matching-item[data-submission-id="${submissionId}"]`);

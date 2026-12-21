@@ -59,6 +59,7 @@ def test_db():
       display_name TEXT,
       canvas_user_id INTEGER,
       suggested_canvas_user_id INTEGER,
+      suggestion_confidence TEXT,
       page_mappings TEXT,
       total_score REAL,
       graded_at TIMESTAMP,

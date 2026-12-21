@@ -46,6 +46,8 @@ class SubmissionRepository(BaseRepository[Submission]):
       canvas_user_id=row["canvas_user_id"],
       page_mappings=page_mappings,
       suggested_canvas_user_id=row["suggested_canvas_user_id"],
+      suggestion_confidence=(row["suggestion_confidence"]
+                             if "suggestion_confidence" in row.keys() else None),
       total_score=row["total_score"],
       graded_at=graded_at,
       file_hash=row["file_hash"],
@@ -105,7 +107,7 @@ class SubmissionRepository(BaseRepository[Submission]):
       cursor.execute("""
         SELECT id, session_id, document_id, approximate_name,
                student_name, display_name, canvas_user_id, suggested_canvas_user_id,
-               page_mappings, total_score, graded_at,
+               suggestion_confidence, page_mappings, total_score, graded_at,
                file_hash, original_filename
         FROM submissions
         WHERE session_id = ?
@@ -133,6 +135,7 @@ class SubmissionRepository(BaseRepository[Submission]):
           canvas_user_id=row["canvas_user_id"],
           page_mappings=page_mappings,
           suggested_canvas_user_id=row["suggested_canvas_user_id"],
+          suggestion_confidence=row["suggestion_confidence"],
           total_score=row["total_score"],
           graded_at=graded_at,
           file_hash=row["file_hash"],
@@ -159,9 +162,10 @@ class SubmissionRepository(BaseRepository[Submission]):
       cursor.execute("""
         INSERT INTO submissions
         (session_id, document_id, approximate_name, student_name,
-         canvas_user_id, suggested_canvas_user_id, page_mappings, file_hash, original_filename,
+         canvas_user_id, suggested_canvas_user_id, suggestion_confidence,
+         page_mappings, file_hash, original_filename,
          name_image_data, exam_pdf_data)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       """, (
         submission.session_id,
         submission.document_id,
@@ -169,6 +173,7 @@ class SubmissionRepository(BaseRepository[Submission]):
         submission.student_name,
         submission.canvas_user_id,
         submission.suggested_canvas_user_id,
+        submission.suggestion_confidence,
         json.dumps(submission.page_mappings),
         submission.file_hash,
         submission.original_filename,
@@ -208,9 +213,10 @@ class SubmissionRepository(BaseRepository[Submission]):
         cursor.execute("""
           INSERT INTO submissions
           (session_id, document_id, approximate_name, student_name,
-           canvas_user_id, suggested_canvas_user_id, page_mappings, file_hash, original_filename,
+           canvas_user_id, suggested_canvas_user_id, suggestion_confidence,
+           page_mappings, file_hash, original_filename,
            name_image_data, exam_pdf_data)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
           sub.session_id,
           sub.document_id,
@@ -218,6 +224,7 @@ class SubmissionRepository(BaseRepository[Submission]):
           sub.student_name,
           sub.canvas_user_id,
           sub.suggested_canvas_user_id,
+          sub.suggestion_confidence,
           json.dumps(sub.page_mappings),
           sub.file_hash,
           sub.original_filename,
@@ -360,7 +367,7 @@ class SubmissionRepository(BaseRepository[Submission]):
       cursor = conn.cursor()
       cursor.execute("""
         UPDATE submissions
-        SET suggested_canvas_user_id = NULL
+        SET suggested_canvas_user_id = NULL, suggestion_confidence = NULL
         WHERE id = ?
       """, (submission_id,))
 

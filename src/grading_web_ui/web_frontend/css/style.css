@@ -953,6 +953,12 @@ header h1 {
     background-color: #fffbeb;
 }
 
+/* Second-round guesses among the leftover students: check these closely. */
+.matching-item.soft-matched.low-confidence {
+    border-left: 4px dashed #ea580c;
+    background-color: #ffedd5;
+}
+
 .matching-info {
     flex: 1;
 }

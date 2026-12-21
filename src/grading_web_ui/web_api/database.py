@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 # Default database path (can be overridden via environment variable)
 DEFAULT_DB_PATH = Path.home() / ".autograder" / "grading.db"
-CURRENT_SCHEMA_VERSION = 37
+CURRENT_SCHEMA_VERSION = 38
 BOOTSTRAP_ADMIN_USERNAME_ENV = "GRADING_BOOTSTRAP_ADMIN_USERNAME"
 BOOTSTRAP_ADMIN_PASSWORD_ENV = "GRADING_BOOTSTRAP_ADMIN_PASSWORD"
 BOOTSTRAP_ADMIN_EMAIL_ENV = "GRADING_BOOTSTRAP_ADMIN_EMAIL"
@@ -515,6 +515,7 @@ def create_schema(cursor):
   migrate_to_v34(cursor)
   migrate_to_v35(cursor)
   migrate_to_v37(cursor)
+  migrate_to_v38(cursor)
 
   maybe_create_bootstrap_admin(cursor)
 
@@ -674,6 +675,10 @@ def run_migrations(cursor, from_version: int):
   if from_version < 37:
     migrate_to_v37(cursor)
     cursor.execute("INSERT INTO _schema_version (version) VALUES (37)")
+
+  if from_version < 38:
+    migrate_to_v38(cursor)
+    cursor.execute("INSERT INTO _schema_version (version) VALUES (38)")
 
 
 def migrate_to_v2(cursor):
@@ -1447,6 +1452,28 @@ def migrate_to_v36(cursor):
     return
   cursor.execute(
     "ALTER TABLE submissions ADD COLUMN suggested_canvas_user_id INTEGER")
+
+
+def migrate_to_v38(cursor):
+  """Second-read consistency checks and second-round name suggestions."""
+  log.info("Migrating to schema version 38: adding read checks and name-suggestion confidence")
+  tables = {row[0] for row in cursor.execute(
+    "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
+  if "problems" in tables:
+    existing = {row[1] for row in cursor.execute("PRAGMA table_info(problems)").fetchall()}
+    # NULL = not checked yet; 'consistent' / 'inconsistent' after a second
+    # read; 'confirmed' once a grader reviewed an inconsistent read.
+    if "read_check_status" not in existing:
+      cursor.execute("ALTER TABLE problems ADD COLUMN read_check_status TEXT")
+    if "read_check_text" not in existing:
+      cursor.execute("ALTER TABLE problems ADD COLUMN read_check_text TEXT")
+    if "read_check_similarity" not in existing:
+      cursor.execute("ALTER TABLE problems ADD COLUMN read_check_similarity REAL")
+  if "submissions" in tables:
+    existing = {row[1] for row in cursor.execute("PRAGMA table_info(submissions)").fetchall()}
+    # 'high' for first-pass suggestions, 'low' for the narrowed second round.
+    if "suggestion_confidence" not in existing:
+      cursor.execute("ALTER TABLE submissions ADD COLUMN suggestion_confidence TEXT")
 
 
 def migrate_to_v37(cursor):

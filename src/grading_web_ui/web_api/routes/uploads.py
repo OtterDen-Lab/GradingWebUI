@@ -40,7 +40,7 @@ from ..services.scan_layout import (
   has_scan_layout, regenerate_scan_layout)
 from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD
 from ..services.qr_scanner import QRScanner
-from ..services import stage_timing
+from ..services import name_matching, stage_timing
 from lms_interface.canvas_interface import CanvasInterface
 from ..services.canvas_credentials import canvas_error_message, create_canvas_interface
 from ..repositories import SessionRepository, SubmissionRepository, ProblemMetadataRepository, ProblemRepository
@@ -1534,59 +1534,51 @@ async def process_exam_names(
     processor = ExamProcessor(name_rect=name_rect)
     submissions_to_create = []
     matched_count = 0
-    unmatched_students = canvas_students.copy()
+
+    # Name images first (cheap, local), then all model reads together.
+    name_images = []
+    for index, pdf_path in enumerate(file_paths):
+      update_progress(index, 0,
+                      f"Extracting name box {index + 1}/{len(file_paths)}: {pdf_path.name}")
+      name_images.append(processor.extract_name_image(pdf_path))
+
+    suggestions = {}
+    if not mock_roster and ai_name_extraction:
+      def read_name(index, candidates):
+        name, _ = processor.extract_name(file_paths[index], student_names=candidates)
+        return name
+
+      def name_progress(message):
+        update_progress(len(file_paths), 0, message)
+
+      suggestions = await asyncio.to_thread(
+        name_matching.suggest_matches, len(file_paths), canvas_students,
+        read_name, name_progress)
 
     for index, pdf_path in enumerate(file_paths):
       document_id = index + start_document_id
-      log.info(
-        f"Extracting name for exam {index + 1}/{len(file_paths)}: {pdf_path.name}"
-      )
-      update_progress(index, matched_count,
-                      f"Extracting name {index + 1}/{len(file_paths)}: {pdf_path.name}")
+      name_image = name_images[index]
+      suggested_canvas_user_id = None
+      suggestion_confidence = None
 
       if mock_roster:
-        name_image = processor.extract_name_image(pdf_path)
         student_index = base_total + index + 1
         student_name = f"Student {student_index}"
         approximate_name = student_name
         canvas_user_id = -(student_index)
         matched_count += 1
       else:
-        if ai_name_extraction:
-          approximate_name, name_image = processor.extract_name(
-            pdf_path,
-            student_names=[s["name"] for s in unmatched_students]
-          )
-        else:
-          name_image = processor.extract_name_image(pdf_path)
-          approximate_name = ""
-        suggested_match = None
-        match_confidence = 0
-        if approximate_name:
-          suggested_match, match_confidence = processor._find_suggested_match(
-            approximate_name,
-            unmatched_students
-          )
-
-        if suggested_match and match_confidence >= NAME_SIMILARITY_THRESHOLD:
-          # Reserve a suggestion only while extracting this batch, so two
-          # exams are not pre-filled with the same student.  It is not a
-          # confirmed match: the matching screen remains the single place
-          # where Canvas assignments are committed.
-          suggested_canvas_user_id = suggested_match["user_id"]
-          unmatched_students = [
-            student for student in unmatched_students
-            if student["user_id"] != suggested_match["user_id"]
-          ]
-          log.info(
-            "Suggested name match for %s: %s (%s%%)",
-            pdf_path.name,
-            suggested_match["name"],
-            match_confidence
-          )
-        else:
-          suggested_canvas_user_id = None
-
+        suggestion = suggestions.get(index) or {}
+        approximate_name = suggestion.get("name", "")
+        student = suggestion.get("student")
+        if student:
+          # A suggestion is not a confirmed match: the matching screen
+          # remains the single place where Canvas assignments are committed.
+          suggested_canvas_user_id = student["user_id"]
+          suggestion_confidence = suggestion.get("confidence")
+          log.info("Suggested name match for %s: %s (%s, score %s)",
+                   pdf_path.name, student["name"], suggestion_confidence,
+                   suggestion.get("score"))
         student_name = None
         canvas_user_id = None
 
@@ -1600,9 +1592,8 @@ async def process_exam_names(
         display_name=None,
         canvas_user_id=canvas_user_id,
         page_mappings=[],
-        suggested_canvas_user_id=(
-          None if mock_roster else suggested_canvas_user_id
-        ),
+        suggested_canvas_user_id=suggested_canvas_user_id,
+        suggestion_confidence=suggestion_confidence,
         total_score=None,
         graded_at=None,
         file_hash=file_metadata[pdf_path]["hash"],
