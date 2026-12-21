@@ -1105,21 +1105,42 @@ async def prepare_alignment(
             )
 
           with stage_timing.use_run(run_id):
-            with stage_timing.stage("alignment: QR position scan (per exam)"):
-              positions = qr_scanner.scan_qr_positions_from_pdf(
-                pdf_path,
-                dpi_steps=qr_scan_dpi_steps,
-                progress_callback=page_progress,
-                max_workers=per_file_workers
-              )
-            added = 0
+            positions: Dict[int, List[Dict]] = {}
+            scan_pages = None  # None = every page
             if layout_qr_boxes:
-              with stage_timing.stage("alignment: layout QR rescan (per exam)"):
-                added = qr_scanner.fill_missing_positions_from_layout(
+              # Read only the printed QR spots; whole-page scans are kept for
+              # pages where a printed code could not be read there.
+              with stage_timing.stage("alignment: layout QR spot read (per exam)"):
+                found = qr_scanner.fill_missing_positions_from_layout(
                   pdf_path, positions, layout_qr_boxes)
-            if added:
-              log.info("Layout rescan found %d more QR code(s) in %s",
-                       added, pdf_path.name)
+              page_count = page_counts[index - 1]
+              scan_pages = []
+              for page_index in range(page_count):
+                expected = {number for number, boxes in layout_qr_boxes.items()
+                            for box in boxes if int(box["page"]) - 1 == page_index}
+                read = {pos.get("question_number")
+                        for pos in positions.get(page_index, [])}
+                if expected - read:
+                  scan_pages.append(page_index)
+                else:
+                  page_progress(0, 0, "")
+              log.info("Layout spot read found %d QR code(s) in %s; whole-page "
+                       "scan needed for %d of %d page(s)", found, pdf_path.name,
+                       len(scan_pages), page_count)
+            if scan_pages is None or scan_pages:
+              with stage_timing.stage("alignment: QR position scan (per exam)"):
+                scanned = qr_scanner.scan_qr_positions_from_pdf(
+                  pdf_path,
+                  dpi_steps=qr_scan_dpi_steps,
+                  progress_callback=page_progress,
+                  max_workers=per_file_workers,
+                  pages=scan_pages
+                )
+              for page_index, page_results in scanned.items():
+                existing = positions.setdefault(page_index, [])
+                known = {pos.get("question_number") for pos in existing}
+                existing.extend(pos for pos in page_results
+                                if pos.get("question_number") not in known)
           return pdf_path, positions
 
         max_workers = min(4, total_files, os.cpu_count() or 1)

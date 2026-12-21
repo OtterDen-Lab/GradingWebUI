@@ -884,3 +884,70 @@ def test_process_exam_splits_creates_problems_and_marks_session_ready(
   session = session_repo.get_by_id(session_id)
   assert session is not None
   assert session.status.value == "ready"
+
+
+def test_prepare_alignment_reads_layout_spots_before_whole_pages(
+    client, tmp_path, monkeypatch):
+  """With a scan layout, whole-page QR scans run only on pages whose printed
+  codes could not be read at their spots."""
+  from grading_web_ui.web_api.routes import uploads as uploads_routes
+  from grading_web_ui.web_api.services import manual_alignment
+
+  session_id = create_test_session(client, "Prepare Alignment Layout Spots")
+  pdf_path = tmp_path / "layout.pdf"
+  document = fitz.open()
+  for _ in range(3):
+    document.new_page()
+  document.save(pdf_path)
+  document.close()
+  layout_boxes = {
+    1: [{"page": 1, "left": 0.8, "top": 0.1, "right": 0.9, "bottom": 0.15}],
+    2: [{"page": 2, "left": 0.8, "top": 0.1, "right": 0.9, "bottom": 0.15}],
+  }
+  monkeypatch.setattr(uploads_routes, "_session_layout_yaml", lambda data: "yaml")
+  monkeypatch.setattr(uploads_routes, "qr_regions_by_question",
+                      lambda text: layout_boxes)
+  monkeypatch.setattr(uploads_routes, "question_layouts", lambda text: {})
+  SessionRepository().update_metadata(session_id, {
+    "file_paths": [str(pdf_path)],
+    "file_metadata": {str(pdf_path): {"hash": "layout-hash",
+                                      "original_filename": "layout.pdf"}},
+    "qr_scan_enabled": True,
+    "qr_scan_max_dpi": 300,
+  })
+  scanned_pages = []
+  captured = {}
+
+  class FakeQRScanner:
+    available = True
+
+    def fill_missing_positions_from_layout(self, path, positions, layout):
+      # Page 1's code reads at its spot; page 2's does not.
+      positions[0] = [{"question_number": 1, "x": 1, "y": 1,
+                       "width": 5, "height": 5, "angle": 0.0}]
+      return 1
+
+    def scan_qr_positions_from_pdf(self, *args, pages=None, **kwargs):
+      scanned_pages.append(pages)
+      return {1: [{"question_number": 2, "x": 2, "y": 2,
+                   "width": 5, "height": 5, "angle": 0.0}]}
+
+  class FakeAlignmentService:
+    def create_composite_images(self, files, qr_positions_by_file=None, **kwargs):
+      captured["positions"] = qr_positions_by_file
+      return ({0: "ZmFrZQ=="}, {0: (100, 200)}, {pdf_path: {0: {}}})
+
+    def suggest_split_points_from_composites(self, *args, **kwargs):
+      return {0: [40]}
+
+  monkeypatch.setattr(uploads_routes, "QRScanner", FakeQRScanner)
+  monkeypatch.setattr(manual_alignment, "ManualAlignmentService",
+                      FakeAlignmentService)
+
+  response = client.post(f"/api/uploads/{session_id}/prepare-alignment")
+  assert response.status_code == 200
+  # Page 2 (index 1) had an unread printed code; page 3 has none to read.
+  assert scanned_pages == [[1]]
+  positions = next(iter(captured["positions"].values()))
+  assert {p["question_number"] for p in positions[0]} == {1}
+  assert {p["question_number"] for p in positions[1]} == {2}

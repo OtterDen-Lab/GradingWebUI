@@ -601,7 +601,8 @@ class QRScanner:
   def scan_qr_positions_from_pdf(self, pdf_path: Path,
                                  dpi_steps: Optional[List[int]] = None,
                                  progress_callback: Optional[callable] = None,
-                                 max_workers: Optional[int] = None
+                                 max_workers: Optional[int] = None,
+                                 pages: Optional[List[int]] = None
                                  ) -> Dict[int, List[Dict]]:
     """
         Scan QR codes from each page in a PDF and return their positions.
@@ -609,6 +610,7 @@ class QRScanner:
         Args:
         pdf_path: Path to PDF file
         dpi_steps: List of DPIs to try in order (e.g., [150, 300, 600])
+        pages: Optional 0-based page indices to scan (default: all pages)
 
         Returns:
             Dict mapping page_number -> list of QR info dicts:
@@ -638,7 +640,10 @@ class QRScanner:
     pdf_document = None
     try:
       pdf_document = fitz.open(str(pdf_path))
-      total_pages = pdf_document.page_count
+      page_numbers = list(range(pdf_document.page_count))
+      if pages is not None:
+        page_numbers = [p for p in page_numbers if p in set(pages)]
+      total_pages = len(page_numbers)
 
       if total_pages == 0:
         pdf_document.close()
@@ -702,7 +707,7 @@ class QRScanner:
           local_doc.close()
 
       if max_workers == 1:
-        for page_number in range(total_pages):
+        for page_number in page_numbers:
           page = pdf_document[page_number]
           page_results = scan_page_from_doc(page)
           if page_results:
@@ -714,7 +719,7 @@ class QRScanner:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
           futures = [
             executor.submit(scan_page_in_thread, page_number)
-            for page_number in range(total_pages)
+            for page_number in page_numbers
           ]
           for future in concurrent.futures.as_completed(futures):
             page_number, page_results = future.result()
