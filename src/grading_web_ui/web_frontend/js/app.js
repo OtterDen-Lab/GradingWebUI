@@ -1407,10 +1407,19 @@ async function uploadFiles() {
             body: formData
         });
 
-        const result = await response.json();
-        console.log('Upload response:', result);
+        // A proxy in front of the app (Caddy, tunnel) can answer with an HTML
+        // or empty error page, so don't assume the body is JSON.
+        const rawBody = await response.text();
+        let result = {};
+        try {
+            result = rawBody ? JSON.parse(rawBody) : {};
+        } catch (parseError) {
+            result = { detail: rawBody.slice(0, 300) };
+        }
+        console.log('Upload response:', response.status, result);
         if (!response.ok) {
-            throw new Error(result.detail || 'Upload failed');
+            throw new Error(
+                `HTTP ${response.status} ${response.statusText}: ${result.detail || '(no details)'}`);
         }
 
         // Refresh session status immediately (before processing/selection starts)
@@ -1441,7 +1450,7 @@ async function uploadFiles() {
 
     } catch (error) {
         console.error('Upload failed:', error);
-        alert('Upload failed');
+        alert(`Upload failed: ${error.message}`);
         // Close SSE connection on error
         if (uploadEventSource) {
             uploadEventSource.close();
