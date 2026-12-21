@@ -620,8 +620,9 @@ class ExamProcessor:
                                 fill=(0, 0, 0))
 
     # Save redacted PDF as base64 (once for the entire submission)
-    pdf_bytes = pdf_document.tobytes()
-    pdf_base64 = base64.b64encode(pdf_bytes).decode("utf-8")
+    with stage_timing.stage("split: redact + serialize exam PDF"):
+      pdf_bytes = pdf_document.tobytes()
+      pdf_base64 = base64.b64encode(pdf_bytes).decode("utf-8")
 
     # Create a linear list of all split points across pages
     # Each split point is (page_num, y_position)
@@ -721,8 +722,12 @@ class ExamProcessor:
 
     def safe_message(message: str, step_increment: int = 1) -> None:
       if message_callback:
+        waited = time.perf_counter()
         with callback_lock:
-          message_callback(message, step_increment=step_increment)
+          stage_timing.record("split: progress lock wait",
+                              time.perf_counter() - waited)
+          with stage_timing.stage("split: progress update (DB write + SSE)"):
+            message_callback(message, step_increment=step_increment)
 
     if skip_first_region and len(linear_splits) > 1:
       log.info(
@@ -836,7 +841,8 @@ class ExamProcessor:
 
       def scan_with_handwriting(region):
         with stage_timing.use_run(timing_run):
-          return _scan_with_handwriting(region)
+          with stage_timing.stage("split: region task total (per region)"):
+            return _scan_with_handwriting(region)
 
       def _scan_with_handwriting(region):
         problem_num = region[0]
@@ -861,6 +867,7 @@ class ExamProcessor:
         # The handwriting result is attached to the problem once it arrives;
         # this worker moves straight on to the next region.
         return problem_num, qr_data, handwriting_future, region_height
+      pool_started = time.perf_counter()
       with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = [executor.submit(scan_with_handwriting, region) for region in regions]
         for future in concurrent.futures.as_completed(futures):
@@ -875,6 +882,8 @@ class ExamProcessor:
           else:
             log.debug(
               f"Pre-scan: Problem {problem_num}: No QR code found")
+      stage_timing.record(f"split: region pool wall ({max_workers} workers, per exam)",
+                          time.perf_counter() - pool_started)
 
       log.info(
         f"Pre-scan complete: Found {len(qr_data_by_problem)} QR codes out of {problem_number_prescan - 1} problems"
@@ -882,6 +891,7 @@ class ExamProcessor:
 
     # Close original PDF - we're done with it
     pdf_document_original.close()
+    build_started = time.perf_counter()
 
     # Now create problems from consecutive split pairs
     problems = []
@@ -980,6 +990,8 @@ class ExamProcessor:
       problem_number += 1
 
     pdf_document.close()
+    stage_timing.record("split: build problem records (per exam)",
+                        time.perf_counter() - build_started)
 
     if owns_queue:
       try:
