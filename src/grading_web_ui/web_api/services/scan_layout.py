@@ -136,6 +136,42 @@ def layout_split_fractions(
   return {page: sorted(values) for page, values in splits.items()}
 
 
+# A question whose printed top is this close to the top of its page is "first
+# on the page": split at the page boundary rather than at the header margin.
+PAGE_START_FRACTION = 0.08
+
+
+def layout_split_plan(
+    layouts: Dict[int, Dict[str, List[Dict[str, float]]]]
+) -> Optional[Dict[str, Any]]:
+  """Split lines plus a break/no-break decision for every page boundary.
+
+  Returns {"splits": {0-based page: [fractions]}, "page_breaks": {0-based
+  page: bool}} where page_breaks[p] says whether the boundary between page p
+  and p + 1 separates questions. A question that is first on its page starts
+  at that boundary (its in-page line is dropped); a question that continues
+  across a page keeps the boundary open. None without a complete layout.
+  """
+  splits = layout_split_fractions(layouts)
+  if not splits:
+    return None
+  starts = {}
+  for number in sorted(layouts):
+    first = min(layouts[number]["regions"], key=lambda r: (r["page"], r["top"]))
+    starts[number] = (int(first["page"]) - 1, first["top"])
+  last_page = max(int(region["page"]) - 1
+                  for entry in layouts.values() for region in entry["regions"])
+
+  page_breaks = {page: False for page in range(last_page)}
+  for page, top in starts.values():
+    if page > 0 and top <= PAGE_START_FRACTION:
+      page_breaks[page - 1] = True
+      splits[page] = [y for y in splits.get(page, []) if abs(y - round(top, 6)) > 1e-9]
+      if not splits[page]:
+        del splits[page]
+  return {"splits": splits, "page_breaks": page_breaks}
+
+
 def typst_available() -> bool:
   return shutil.which("typst") is not None
 

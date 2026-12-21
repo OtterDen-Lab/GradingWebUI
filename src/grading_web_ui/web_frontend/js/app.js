@@ -1831,7 +1831,8 @@ async function prepareAlignment() {
 
         if (result.composites) {
             console.log('Showing alignment interface with', Object.keys(result.composites).length, 'pages');
-            showAlignmentInterface(result.composites, result.page_dimensions, result.num_exams, result.suggested_split_points);
+            showAlignmentInterface(result.composites, result.page_dimensions, result.num_exams,
+                result.suggested_split_points, result.suggested_page_breaks);
         } else {
             listenForStatusUpdates();
             document.getElementById('upload-status').textContent = result.message;
@@ -1851,7 +1852,8 @@ let splitPoints = {};
 let compositeData = null;
 const ALIGNMENT_DEFAULT_DISPLAY_WIDTH = 900;
 
-function showAlignmentInterface(composites, pageDimensions, numExams, suggestedSplitPoints = null) {
+function showAlignmentInterface(composites, pageDimensions, numExams, suggestedSplitPoints = null,
+                                suggestedPageBreaks = null) {
     // This view can be entered again after an SSE reconnect or session
     // refresh.  Remove a prior render so composite pages are never appended
     // twice beneath the same upload status area.
@@ -2007,8 +2009,26 @@ function showAlignmentInterface(composites, pageDimensions, numExams, suggestedS
         }
     });
 
-    // Default to breaking all page boundaries.
-    breakAllCheckbox.dispatchEvent(new Event('change'));
+    if (suggestedPageBreaks) {
+        // The quiz layout says which boundaries fall inside a question that
+        // continues onto the next page; only break where a question starts.
+        let allBreak = true;
+        for (let i = 0; i < pageNumbers.length - 1; i++) {
+            const currentPageNum = pageNumbers[i];
+            const nextPageNum = pageNumbers[i + 1];
+            const shouldBreak = Boolean(suggestedPageBreaks[String(currentPageNum)]);
+            allBreak = allBreak && shouldBreak;
+            const boundaryCheckbox = document.getElementById(`page-boundary-${currentPageNum}-${nextPageNum}`);
+            if (boundaryCheckbox) {
+                boundaryCheckbox.checked = shouldBreak;
+                boundaryCheckbox.dispatchEvent(new Event('change'));
+            }
+        }
+        breakAllCheckbox.checked = allBreak;
+    } else {
+        // Default to breaking all page boundaries.
+        breakAllCheckbox.dispatchEvent(new Event('change'));
+    }
 }
 
 function createPageBoundaryControl(currentPageNum, nextPageNum) {

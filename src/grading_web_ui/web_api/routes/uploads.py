@@ -35,7 +35,7 @@ import asyncio
 import concurrent.futures
 import threading
 from ..services.scan_layout import (
-  qr_regions_by_question, question_layouts, layout_split_fractions,
+  qr_regions_by_question, question_layouts, layout_split_plan,
   has_scan_layout, regenerate_scan_layout)
 from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD
 from ..services.qr_scanner import QRScanner
@@ -940,6 +940,7 @@ async def prepare_alignment(
       "page_dimensions": cached_alignment["page_dimensions"],
       "num_exams": session.total_exams,
       "suggested_split_points": cached_alignment.get("suggested_split_points"),
+      "suggested_page_breaks": cached_alignment.get("suggested_page_breaks"),
       "auto_processed": False
     }
 
@@ -1124,21 +1125,27 @@ async def prepare_alignment(
       progress_callback=composite_progress,
       qr_layout=layout_qr_boxes
     )
-    split_fractions = layout_split_fractions(question_layouts(layout_yaml))
-    if split_fractions:
-      log.info("Suggesting split points from the quiz scan layout")
+    split_plan = layout_split_plan(question_layouts(layout_yaml))
+    if split_plan:
+      log.info("Suggesting split points from the quiz scan layout: page breaks %s",
+               split_plan["page_breaks"])
       suggested_split_points = alignment_service.suggest_split_points_from_layout(
-        split_fractions, dimensions, transforms_by_file)
+        split_plan["splits"], dimensions, transforms_by_file)
+      suggested_page_breaks = {
+        str(page): value for page, value in split_plan["page_breaks"].items()}
     else:
+      suggested_page_breaks = None
       suggested_split_points = alignment_service.suggest_split_points_from_composites(
         composites,
         qr_positions_by_file=qr_positions,
         transforms_by_file=transforms_by_file
       )
-    return composites, dimensions, transforms_by_file, suggested_split_points
+    return (composites, dimensions, transforms_by_file, suggested_split_points,
+            suggested_page_breaks)
 
   try:
-    composites, dimensions, transforms_by_file, suggested_split_points = await asyncio.to_thread(build_alignment_assets)
+    (composites, dimensions, transforms_by_file, suggested_split_points,
+     suggested_page_breaks) = await asyncio.to_thread(build_alignment_assets)
   except Exception as exc:
     log.error("Alignment preparation failed for session %s", session_id, exc_info=True)
     failed_data = session_repo.get_metadata(session_id) or {}
@@ -1179,6 +1186,7 @@ async def prepare_alignment(
     "composites": composites,
     "page_dimensions": page_dimensions,
     "suggested_split_points": suggested_split_points,
+    "suggested_page_breaks": suggested_page_breaks,
   }
   session_data.pop("alignment_preparing", None)
   session_repo.update_metadata(session_id, session_data)
@@ -1201,6 +1209,7 @@ async def prepare_alignment(
     "page_dimensions": page_dimensions,
     "num_exams": session.total_exams,
     "suggested_split_points": suggested_split_points,
+    "suggested_page_breaks": suggested_page_breaks,
     "auto_processed": False
   }
 

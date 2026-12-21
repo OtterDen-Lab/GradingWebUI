@@ -334,3 +334,22 @@ questions:
   assert uploads._session_layout_yaml(
     {uploads.QUIZ_YAML_TEXT_KEY: with_layout}) == with_layout
   assert len(calls) == 1
+
+
+def test_layout_split_plan_breaks_only_where_a_question_starts_a_page():
+  from grading_web_ui.web_api.services.scan_layout import layout_split_plan
+
+  def region(page, top, bottom):
+    return {"page": page, "left": 0.07, "top": top, "right": 0.93, "bottom": bottom}
+
+  layouts = {
+    1: {"regions": [region(1, 0.09, 0.40)], "qr_regions": []},
+    # Starts mid-page 1 and continues onto page 2: no break between 1 and 2.
+    2: {"regions": [region(1, 0.40, 0.95), region(2, 0.05, 0.95)], "qr_regions": []},
+    # First thing on page 3: break between 2 and 3, split at the boundary.
+    3: {"regions": [region(3, 0.054, 0.5)], "qr_regions": []},
+    4: {"regions": [region(3, 0.5, 0.95)], "qr_regions": []},
+  }
+  plan = layout_split_plan(layouts)
+  assert plan["page_breaks"] == {0: False, 1: True}
+  assert plan["splits"] == {0: [0.09, 0.4], 2: [0.5]}
