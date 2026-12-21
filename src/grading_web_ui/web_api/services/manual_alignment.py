@@ -346,15 +346,10 @@ class ManualAlignmentService:
             page = doc[page_num]
 
             # Render page to image at consistent DPI
-            pix = page.get_pixmap(dpi=150)
-            img_bytes = pix.tobytes("png")
-
-            # Convert to PIL Image
-            img = Image.open(io.BytesIO(img_bytes))
-
-            # Convert to RGB if needed (remove alpha channel)
-            if img.mode != 'RGB':
-              img = img.convert('RGB')
+            pix = page.get_pixmap(dpi=150, alpha=False)
+            # Wrap the raw RGB samples directly instead of a PNG round trip.
+            img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            del pix
 
             pre_resize_width, pre_resize_height = img.size
             # Resize to target dimensions first (keeps scale consistent)
@@ -646,6 +641,10 @@ class ManualAlignmentService:
         output_size=output_size
       )
 
+      for entry in page_entries:
+        entry.pop("image", None)
+      del page_entries
+
       # Record dimensions (width, height) of this composite
       dimensions[page_num] = composite.size
 
@@ -736,23 +735,18 @@ class ManualAlignmentService:
     if output_size is None:
       output_size = (width, height)
 
-    # Resize all images to match first image size (handle any size variations)
-    resized_images = []
-    for img in images:
+    # Initialize composite with white background
+    composite_array = np.full(
+      (output_size[1], output_size[0], 3), 255.0, dtype=np.float32)
+
+    # Brightness-based alpha blending. Convert one page at a time: a float32
+    # copy is 4x the uint8 image, so materializing every exam's array up front
+    # costs gigabytes on a full class.
+    for img, offset in zip(images, offsets):
       if img.size != (width, height):
         log.warning(f"Resizing image from {img.size} to {width}x{height}")
         img = img.resize((width, height), Image.Resampling.LANCZOS)
-      resized_images.append(img)
-
-    # Convert images to numpy arrays
-    arrays = [np.array(img, dtype=np.float32) for img in resized_images]
-
-    # Initialize composite with white background
-    composite_array = np.ones(
-      (output_size[1], output_size[0], 3), dtype=np.float32) * 255
-
-    # Brightness-based alpha blending
-    for arr, offset in zip(arrays, offsets):
+      arr = np.asarray(img, dtype=np.float32)
       offset_x, offset_y = offset
       offset_x = max(0, int(offset_x))
       offset_y = max(0, int(offset_y))
