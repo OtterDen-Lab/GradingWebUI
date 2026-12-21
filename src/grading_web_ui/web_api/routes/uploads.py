@@ -118,6 +118,8 @@ def _get_name_rect_from_session_data(
   return _sanitize_name_rect(session_data.get(NAME_RECT_KEY))
 
 
+# Minimum seconds between progress writes to the DB during splitting.
+PROGRESS_DB_WRITE_INTERVAL = 1.0
 SCAN_LAYOUT_YAML_KEY = "scan_layout_yaml_text"
 SCAN_LAYOUT_ATTEMPTED_KEY = "scan_layout_regeneration_attempted"
 
@@ -1761,6 +1763,7 @@ async def process_exam_splits(
     )
     total_steps = max(1, total_steps)
     current_step = {"count": 0}
+    last_progress_write = {"at": 0.0, "processed": None}
 
     def update_progress(processed, matched, message, step_increment: int = 1):
       total = base_total
@@ -1768,11 +1771,18 @@ async def process_exam_splits(
       matched_count = base_matched + matched
 
       current_step["count"] += step_increment
-      # Column-only write: reading and rewriting the session (with its
-      # alignment composites in metadata) cost ~0.2 s per message.
-      SessionRepository().update_progress(
-        session_id, total=total, processed=processed_count,
-        matched=matched_count, message=message)
+      # The browser follows progress over SSE; the DB copy only serves page
+      # reloads. Each SQLite write took ~0.3 s on the server and every region
+      # sends several messages, so write at most once a second (and whenever
+      # the exam count changes).
+      now = time.monotonic()
+      if (now - last_progress_write["at"] >= PROGRESS_DB_WRITE_INTERVAL
+          or last_progress_write["processed"] != processed_count):
+        last_progress_write["at"] = now
+        last_progress_write["processed"] = processed_count
+        SessionRepository().update_progress(
+          session_id, total=total, processed=processed_count,
+          matched=matched_count, message=message)
 
       progress_percent = min(100,
                              int((current_step["count"] / total_steps) * 100))
