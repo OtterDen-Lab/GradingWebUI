@@ -45,7 +45,9 @@ def _env_int(name: str, default: int) -> int:
 # Process-wide cap on load-time handwriting requests to Bifrost. Splitting can
 # produce regions far faster than the model answers, so without a shared cap an
 # upload keeps Bifrost saturated (and starves interactive requests).
-HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 1)
+# Two keeps the per-exam handwriting pool busy while leaving model capacity
+# for graders clicking "Decipher" during an upload.
+HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 2)
 _HANDWRITING_LOAD_SLOTS = threading.BoundedSemaphore(HANDWRITING_LOAD_CONCURRENCY)
 
 

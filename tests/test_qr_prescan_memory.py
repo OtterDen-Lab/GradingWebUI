@@ -203,7 +203,7 @@ def test_aligned_renders_keep_their_requested_dpi():
   assert at_300.size == (2580, 1665)
 
 
-def test_load_time_handwriting_requests_share_one_bifrost_slot(monkeypatch):
+def test_load_time_handwriting_requests_share_a_process_wide_cap(monkeypatch):
   import threading
   import time
 
@@ -237,8 +237,8 @@ def test_load_time_handwriting_requests_share_one_bifrost_slot(monkeypatch):
   for thread in threads:
     thread.join()
 
-  assert module.HANDWRITING_LOAD_CONCURRENCY == 1
-  assert active["peak"] == 1
+  # Many processors and threads, but never more than the shared cap at once.
+  assert 1 <= active["peak"] <= module.HANDWRITING_LOAD_CONCURRENCY
 
 
 def test_page_fraction_clip_matches_aligned_full_page_crop():

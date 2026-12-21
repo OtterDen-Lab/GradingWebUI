@@ -81,3 +81,27 @@ def test_batch_retries_a_failed_transcription_once(monkeypatch):
   assert job["succeeded"] == 1
   assert job["failed"] == 0
   assert job["failed_problem_ids"] == []
+
+
+def test_batch_sends_requests_concurrently(monkeypatch):
+  import threading
+  from grading_web_ui.web_api.routes import problems
+
+  monkeypatch.setattr(problems, "HANDWRITING_BATCH_CONCURRENCY", 4)
+  # Only releases once four requests are in flight at the same time.
+  barrier = threading.Barrier(4, timeout=5)
+
+  def overlapping(problem_id, *_args, **_kwargs):
+    barrier.wait()
+    return {"is_blank": problem_id % 2 == 0, "is_relevant": True}
+
+  monkeypatch.setattr(problems, "_decipher_handwriting", overlapping)
+  ids = list(range(1, 9))
+  job_id = _create_handwriting_job(1, 2, ids, "bifrost:vision")
+  _batch_decipher_handwriting(job_id, ids, "bifrost:vision", 1, False)
+
+  with _handwriting_jobs_lock:
+    job = _handwriting_jobs.pop(job_id)
+  assert job["status"] == "completed"
+  assert job["processed"] == 8 and job["succeeded"] == 8
+  assert job["reported_blank"] == 4

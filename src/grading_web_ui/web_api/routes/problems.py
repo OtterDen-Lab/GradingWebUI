@@ -8,6 +8,7 @@ import threading
 import hashlib
 from importlib.metadata import PackageNotFoundError, version as package_version
 from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Response
@@ -60,6 +61,12 @@ _session_prefetch_tasks_lock = threading.Lock()
 _handwriting_jobs = {}
 _handwriting_jobs_lock = threading.Lock()
 _HANDWRITING_MAX_RESPONSE_TOKENS = 4096
+# Concurrent requests for "Analyze All Handwriting" batches.
+try:
+  HANDWRITING_BATCH_CONCURRENCY = max(
+    1, int(os.environ.get("HANDWRITING_BATCH_CONCURRENCY", "4")))
+except ValueError:
+  HANDWRITING_BATCH_CONCURRENCY = 4
 
 _DEFAULT_SUBJECTIVE_BUCKETS = [
   {"id": "above_beyond", "label": "Above and beyond", "color": "#16a34a"},
@@ -1521,7 +1528,8 @@ def _batch_decipher_handwriting(job_id: str, problem_ids: list[int], model: str,
   """Fill a batch while exposing progress and continuing after failures."""
   with _handwriting_jobs_lock:
     _handwriting_jobs[job_id]["status"] = "running"
-  for problem_id in problem_ids:
+
+  def process(problem_id: int) -> None:
     result = None
     last_error = None
     # Transient provider and JSON-format failures are common enough to warrant
@@ -1565,6 +1573,12 @@ def _batch_decipher_handwriting(job_id: str, problem_ids: list[int], model: str,
       job["estimated_remaining_seconds"] = (
         job["average_item_seconds"] * (job["total"] - job["processed"])
       )
+
+  # Requests mostly wait on the model server, which batches concurrent
+  # sequences; a small pool keeps it busy without flooding it.
+  workers = max(1, min(HANDWRITING_BATCH_CONCURRENCY, len(problem_ids)))
+  with ThreadPoolExecutor(max_workers=workers) as executor:
+    list(executor.map(process, problem_ids))
   with _handwriting_jobs_lock:
     job = _handwriting_jobs[job_id]
     job["status"] = "completed"
