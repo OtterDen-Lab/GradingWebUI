@@ -106,50 +106,55 @@ class ProblemService:
     Returns:
         Tuple of (base64_image, total_height_pixels)
     """
-    if start_page == end_page:
-      # Single page region
-      return self._extract_single_page_region(pdf_document, start_page,
-                                               start_y, end_y,
-                                               start_y_pct, end_y_pct,
-                                               page_transforms, dpi)
-    else:
-      # Cross-page region
-      return self._extract_cross_page_region(pdf_document, start_page, start_y,
-                                              end_page, end_y,
-                                              start_y_pct, end_page_y_pct,
-                                              page_transforms, dpi)
+    image = self.render_region_image(
+      pdf_document, start_page, start_y, end_page, end_y,
+      start_y_pct=start_y_pct, end_y_pct=end_y_pct,
+      end_page_y_pct=end_page_y_pct, page_transforms=page_transforms, dpi=dpi)
+    return self.image_to_base64_png(image), image.height
 
-  def _extract_single_page_region(self, pdf_document: fitz.Document,
-                                   page_number: int, start_y: float,
-                                   end_y: float,
-                                   start_y_pct: Optional[float],
-                                   end_y_pct: Optional[float],
-                                   page_transforms: Optional[Dict],
-                                   dpi: int) -> Tuple[str, int]:
-    """Extract a region from a single page"""
-    image = self._render_transformed_region(
-      pdf_document,
-      page_number=page_number,
-      region_start=start_y,
-      region_end=end_y,
-      region_start_pct=start_y_pct,
-      region_end_pct=end_y_pct,
-      page_transforms=page_transforms,
-      dpi=dpi
-    )
+  @staticmethod
+  def image_to_base64_png(image: Image.Image) -> str:
     buffer = io.BytesIO()
     image.save(buffer, format='PNG')
-    img_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
-    return img_base64, image.height
+    return base64.b64encode(buffer.getvalue()).decode('utf-8')
 
-  def _extract_cross_page_region(self, pdf_document: fitz.Document,
-                                  start_page: int, start_y: float,
-                                  end_page: int, end_y: float,
-                                  start_y_pct: Optional[float],
-                                  end_page_y_pct: Optional[float],
-                                  page_transforms: Optional[Dict],
-                                  dpi: int) -> Tuple[str, int]:
-    """Extract a region that spans multiple pages and merge vertically"""
+  def render_region_image(
+      self,
+      pdf_document: fitz.Document,
+      start_page: int,
+      start_y: float,
+      end_page: int,
+      end_y: float,
+      start_y_pct: Optional[float] = None,
+      end_y_pct: Optional[float] = None,
+      end_page_y_pct: Optional[float] = None,
+      page_transforms: Optional[Dict] = None,
+      dpi: int = 150) -> Image.Image:
+    """Render a single- or cross-page region to a PIL image (no PNG encode)."""
+    if start_page == end_page:
+      return self._render_transformed_region(
+        pdf_document,
+        page_number=start_page,
+        region_start=start_y,
+        region_end=end_y,
+        region_start_pct=start_y_pct,
+        region_end_pct=end_y_pct,
+        page_transforms=page_transforms,
+        dpi=dpi
+      )
+    return self._render_cross_page_region(pdf_document, start_page, start_y,
+                                          end_page, end_y,
+                                          start_y_pct, end_page_y_pct,
+                                          page_transforms, dpi)
+
+  def _render_cross_page_region(self, pdf_document: fitz.Document,
+                                start_page: int, start_y: float,
+                                end_page: int, end_y: float,
+                                start_y_pct: Optional[float],
+                                end_page_y_pct: Optional[float],
+                                page_transforms: Optional[Dict],
+                                dpi: int) -> Image.Image:
+    """Render a region that spans multiple pages and merge vertically"""
     log.info(
       f"Extracting cross-page region from page {start_page} (y={start_y}) to page {end_page} (y={end_y})"
     )
@@ -192,7 +197,6 @@ class ProblemService:
       total_height += img.height
 
     # Extract last page (from top to end_y)
-    last_page = pdf_document[end_page]
     if end_y > 0:
       img = self._render_transformed_region(
         pdf_document,
@@ -207,32 +211,18 @@ class ProblemService:
       page_images.append(img)
       total_height += img.height
 
-    # Merge all page images vertically
     if not page_images:
       # No valid regions found - create minimal image
-      img = Image.new('RGB', (int(first_page.rect.width), 1), color='white')
-      buffer = io.BytesIO()
-      img.save(buffer, format='PNG')
-      return base64.b64encode(buffer.getvalue()).decode('utf-8'), 1
+      return Image.new('RGB', (int(first_page.rect.width), 1), color='white')
 
     # Get width from first image (all should be same width)
     merged_width = page_images[0].width
-
-    # Create merged image
     merged_image = Image.new('RGB', (merged_width, total_height))
-
-    # Paste each page image
     current_y = 0
     for img in page_images:
       merged_image.paste(img, (0, current_y))
       current_y += img.height
-
-    # Convert to base64
-    buffer = io.BytesIO()
-    merged_image.save(buffer, format='PNG')
-    img_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
-
-    return img_base64, total_height
+    return merged_image
 
   def _render_transformed_region(
       self,

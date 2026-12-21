@@ -154,7 +154,7 @@ class ExamProcessor:
             Tuple of (matched_submissions, unmatched_submissions)
             Each submission is a SubmissionDTO containing:
             - document_id, student_name, canvas_user_id
-            - problems: List[ProblemDTO] with problem_number, image_base64, region_coords, is_blank, etc.
+            - problems: List[ProblemDTO] with problem_number, region_coords, is_blank, etc.
             - file_hash, original_filename, pdf_data
         """
     log.info(f"Processing {len(input_files)} exams")
@@ -473,6 +473,7 @@ class ExamProcessor:
     # We need to do this BEFORE redaction but AFTER calculating linear splits
     qr_data_by_problem = {}  # Will map problem_number -> qr_data
     handwriting_by_problem = {}
+    region_height_by_problem = {}  # 150 DPI render heights from the pre-scan
 
     # We'll scan QR codes after creating the linear splits (below)
 
@@ -616,86 +617,89 @@ class ExamProcessor:
         )
         problem_number_prescan += 1
 
-      def scan_region(region: Tuple[int, int, float, float, int, float, float]) -> Tuple[int, Optional[dict]]:
-        problem_num, start_page, start_y, start_pct, end_page, end_y, end_pct = region
+      def render_region(local_doc, region, dpi: int):
+        _, start_page, start_y, start_pct, end_page, end_y, end_pct = region
+        return self.problem_service.render_region_image(
+          local_doc, start_page, start_y, end_page, end_y,
+          start_y_pct=start_pct,
+          end_y_pct=end_pct if start_page == end_page else None,
+          end_page_y_pct=end_pct if start_page != end_page else None,
+          page_transforms=page_transforms, dpi=dpi)
+
+      def scan_region(region, local_doc, base_image) -> Optional[dict]:
+        """Step up through the configured DPIs until a matching QR decodes.
+
+        base_image is the region already rendered at 150 DPI; it is reused for
+        that step instead of rendering the region a second time.
+        """
+        problem_num = region[0]
         qr_data = None
-        try:
-          local_doc = fitz.open(str(pdf_path))
-          for dpi_index, dpi in enumerate(self.qr_prescan_dpi_steps):
-            log.info(
-              f"Pre-scan problem {problem_num}/{total_prescan} at {dpi} DPI"
+        for dpi_index, dpi in enumerate(self.qr_prescan_dpi_steps):
+          log.info(
+            f"Pre-scan problem {problem_num}/{total_prescan} at {dpi} DPI"
+          )
+          image = base_image if dpi == 150 else render_region(local_doc, region, dpi)
+          # The DPI loop already re-renders at higher resolution, so do not let
+          # the scanner also enlarge this render (that compounds to 1200+ DPI).
+          qr_data = self.qr_scanner.scan_qr_from_pil_image(image, upscale=False)
+          del image
+          if qr_data and not qr_matches_problem_number(qr_data, problem_num):
+            log.warning(
+              "Pre-scan problem %s: ignoring QR payload for question %s",
+              problem_num,
+              qr_data.get("question_number")
             )
-            problem_image_base64, _ = self.problem_service.extract_image_from_document(
-              local_doc,
-              start_page,
-              start_y,
-              end_page,
-              end_y,
-              start_y_pct=start_pct,
-              end_y_pct=end_pct if start_page == end_page else None,
-              end_page_y_pct=end_pct if start_page != end_page else None,
-              page_transforms=page_transforms,
-              dpi=dpi)
-
-            qr_data = self.qr_scanner.scan_qr_from_image(problem_image_base64)
-            if qr_data and not qr_matches_problem_number(qr_data, problem_num):
-              log.warning(
-                "Pre-scan problem %s: ignoring QR payload for question %s",
-                problem_num,
-                qr_data.get("question_number")
+            qr_data = None
+          step_increment = 1
+          remaining_steps = len(self.qr_prescan_dpi_steps) - dpi_index - 1
+          if qr_data and remaining_steps > 0:
+            step_increment += remaining_steps
+          safe_message(
+            f"Pre-scan problem {problem_num}/{total_prescan} at {dpi} DPI",
+            step_increment=step_increment
+          )
+          if qr_data:
+            if dpi > 150:
+              log.info(
+                f"QR code found at {dpi} DPI (after trying lower resolutions)")
+            else:
+              safe_message(
+                f"QR code found at {dpi} DPI for problem {problem_num}/{total_prescan}",
+                step_increment=0
               )
-              qr_data = None
-            step_increment = 1
-            remaining_steps = len(self.qr_prescan_dpi_steps) - dpi_index - 1
-            if qr_data and remaining_steps > 0:
-              step_increment += remaining_steps
-            safe_message(
-              f"Pre-scan problem {problem_num}/{total_prescan} at {dpi} DPI",
-              step_increment=step_increment
-            )
-            if qr_data:
-              if dpi > 150:
-                log.info(
-                  f"QR code found at {dpi} DPI (after trying lower resolutions)")
-              else:
-                safe_message(
-                  f"QR code found at {dpi} DPI for problem {problem_num}/{total_prescan}",
-                  step_increment=0
-                )
-              break
-        finally:
-          try:
-            local_doc.close()
-          except Exception:
-            pass
-        return problem_num, qr_data
+            break
+        return qr_data
 
-      max_workers = min(6, os.cpu_count() or 1)
+      # Region workers mostly wait on Bifrost (handwriting) or on the bounded
+      # QR decode slots, so a few threads are enough; more only adds large
+      # renders held in memory at the same time.
+      max_workers = min(4, os.cpu_count() or 1)
       with concurrent.futures.ThreadPoolExecutor(max_workers=2) as handwriting_executor:
        def scan_with_handwriting(region):
-        problem_num, start_page, start_y, start_pct, end_page, end_y, end_pct = region
+        problem_num = region[0]
         local_doc = fitz.open(str(pdf_path))
         try:
-          image, _ = self.problem_service.extract_image_from_document(
-            local_doc, start_page, start_y, end_page, end_y,
-            start_y_pct=start_pct,
-            end_y_pct=end_pct if start_page == end_page else None,
-            end_page_y_pct=end_pct if start_page != end_page else None,
-            page_transforms=page_transforms, dpi=150)
+          base_image = render_region(local_doc, region, 150)
+          region_height = base_image.height
+          handwriting_future = None
+          if self.handwriting_analysis_enabled and self.handwriting_user_id is not None:
+            handwriting_future = handwriting_executor.submit(
+              self._analyze_handwriting_crop,
+              self.problem_service.image_to_base64_png(base_image))
+          qr_data = scan_region(region, local_doc, base_image)
+          del base_image
         finally:
           local_doc.close()
-        handwriting_future = handwriting_executor.submit(
-          self._analyze_handwriting_crop, image)
-        qr_data = scan_region(region)[1]
         # Keep the two operations paired: a region is not complete until both
         # its QR decode and its handwriting analysis have completed.
-        handwriting = handwriting_future.result()
-        return problem_num, qr_data, handwriting
+        handwriting = handwriting_future.result() if handwriting_future else None
+        return problem_num, qr_data, handwriting, region_height
        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = [executor.submit(scan_with_handwriting, region) for region in regions]
         for future in concurrent.futures.as_completed(futures):
-          problem_num, qr_data, handwriting = future.result()
+          problem_num, qr_data, handwriting, region_height = future.result()
           handwriting_by_problem[problem_num] = handwriting
+          region_height_by_problem[problem_num] = region_height
           if qr_data:
             log.info(
               f"Pre-scan: Problem {problem_num}: Found QR code with max_points={qr_data['max_points']}"
@@ -737,18 +741,21 @@ class ExamProcessor:
         f"Exam region {problem_number}: pages {start_page + 1}-{end_page + 1}"
       )
 
-      # Extract region(s) and create merged image
-      problem_image_base64, region_height = self.problem_service.extract_image_from_document(
-        pdf_document,
-        start_page,
-        start_y,
-        end_page,
-        end_y,
-        start_y_pct=start_pct,
-        end_y_pct=end_pct if start_page == end_page else None,
-        end_page_y_pct=end_pct if start_page != end_page else None,
-        page_transforms=page_transforms,
-      )
+      # region_height is the 150 DPI render height. Reuse the pre-scan's
+      # render when there was one; otherwise render once just to measure it.
+      region_height = region_height_by_problem.get(problem_number)
+      if region_height is None:
+        region_height = self.problem_service.render_region_image(
+          pdf_document,
+          start_page,
+          start_y,
+          end_page,
+          end_y,
+          start_y_pct=start_pct,
+          end_y_pct=end_pct if start_page == end_page else None,
+          end_page_y_pct=end_pct if start_page != end_page else None,
+          page_transforms=page_transforms,
+        ).height
 
       # Build region coordinates dict
       region_coords = {
@@ -785,7 +792,6 @@ class ExamProcessor:
       # Create ProblemDTO
       problem = ProblemDTO(
         problem_number=problem_number,
-        image_base64=problem_image_base64,
         region_coords=region_coords,
         is_blank=False,
         blank_confidence=0.0,

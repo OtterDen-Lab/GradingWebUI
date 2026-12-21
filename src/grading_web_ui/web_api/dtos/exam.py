@@ -16,7 +16,6 @@ class ProblemDTO(BaseModel):
   After processing, it will be converted to a domain.Problem and saved.
   """
   problem_number: int = Field(..., description="Problem number (1, 2, 3, etc.)")
-  image_base64: str = Field(..., description="Base64 encoded PNG image")
   region_coords: dict = Field(..., description="PDF region coordinates")
 
   # Blank detection fields

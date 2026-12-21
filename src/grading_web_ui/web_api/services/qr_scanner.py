@@ -14,7 +14,7 @@ import math
 import os
 import platform
 import threading
-from typing import Optional, Dict, List
+from typing import Iterator, Optional, Dict, List
 from pathlib import Path
 from PIL import Image
 import io
@@ -104,7 +104,18 @@ if not PYZBAR_AVAILABLE:
   )
 
 
-_PYZBAR_DECODE_LOCK = threading.Lock()
+# pyzbar creates a fresh zbar scanner and image per decode() call, so decodes
+# do not share native state. The semaphore only bounds how many large decode
+# buffers are live at once; raise QR_DECODE_CONCURRENCY to trade memory for speed.
+def _qr_decode_concurrency() -> int:
+  try:
+    return max(1, int(os.environ.get("QR_DECODE_CONCURRENCY", "2")))
+  except ValueError:
+    return 2
+
+
+_QR_DECODE_CONCURRENCY = _qr_decode_concurrency()
+_PYZBAR_DECODE_SLOTS = threading.BoundedSemaphore(_QR_DECODE_CONCURRENCY)
 
 
 @dataclass
@@ -173,7 +184,7 @@ class QRScanner:
       return []
 
     try:
-      with _PYZBAR_DECODE_LOCK:
+      with _PYZBAR_DECODE_SLOTS:
         symbols = getattr(getattr(pyzbar, "ZBarSymbol", None), "QRCODE", None)
         if symbols is not None:
           qr_codes = pyzbar.decode(image, symbols=[symbols])
@@ -339,54 +350,47 @@ class QRScanner:
 
     return None
 
-  def _preprocess_image_for_qr(self, image: Image.Image) -> List[Image.Image]:
+  def _preprocess_image_for_qr(self, image: Image.Image) -> Iterator[Image.Image]:
     """
-        Apply multiple preprocessing strategies to improve QR detection.
+        Yield preprocessed variants of an image to improve QR detection.
+
+        Variants are produced lazily so only one full-size copy is alive at a
+        time, and later variants are never built once a code is found.
 
         Args:
             image: PIL Image to preprocess
 
-        Returns:
-            List of preprocessed images to try scanning
+        Yields:
+            Preprocessed images to try scanning, in order
         """
     from PIL import ImageEnhance, ImageFilter
 
-    variants = []
-
     # 1. Original image
-    variants.append(image.copy())
+    yield image
 
     # 2. Sharpened image (helps with blurry QR codes)
-    sharpened = image.filter(ImageFilter.SHARPEN)
-    variants.append(sharpened)
+    yield image.filter(ImageFilter.SHARPEN)
 
     # 3. High contrast (helps with faded QR codes)
-    enhancer = ImageEnhance.Contrast(image)
-    high_contrast = enhancer.enhance(2.0)
-    variants.append(high_contrast)
+    yield ImageEnhance.Contrast(image).enhance(2.0)
 
-    # 4. Grayscale with adaptive threshold simulation (convert to L mode)
-    grayscale = image.convert('L')
-    # Enhance contrast on grayscale
-    enhancer_gray = ImageEnhance.Contrast(grayscale)
-    high_contrast_gray = enhancer_gray.enhance(2.5)
-    variants.append(high_contrast_gray.convert('RGB'))
+    # 4. Grayscale with boosted contrast
+    yield ImageEnhance.Contrast(image.convert('L')).enhance(2.5).convert('RGB')
 
     # 5. Sharpened + high contrast combo
-    sharpened_contrast = sharpened.copy()
-    enhancer_combo = ImageEnhance.Contrast(sharpened_contrast)
-    combo = enhancer_combo.enhance(1.5)
-    variants.append(combo)
+    yield ImageEnhance.Contrast(image.filter(ImageFilter.SHARPEN)).enhance(1.5)
 
-    return variants
-
-  def scan_qr_from_image(self, image_base64: str) -> Optional[Dict]:
+  def scan_qr_from_image(self, image_base64: str,
+                         upscale: bool = True) -> Optional[Dict]:
     """
         Scan QR code from a base64-encoded image.
         Uses multiple preprocessing strategies to improve detection rate.
 
         Args:
             image_base64: Base64 encoded PNG/JPEG image
+            upscale: Also try 2x and 4x enlargements of each variant. Callers
+                that already re-render the region at higher DPI should pass
+                False; enlarging a 300+ DPI render costs hundreds of MB.
 
         Returns:
             Dict with QR code data if found, None otherwise.
@@ -403,18 +407,27 @@ class QRScanner:
       return None
 
     try:
-      # Decode image
-      image_bytes = base64.b64decode(image_base64)
-      image = Image.open(io.BytesIO(image_bytes))
+      image = Image.open(io.BytesIO(base64.b64decode(image_base64)))
+    except Exception as e:
+      log.error(f"Error decoding QR image: {e}", exc_info=True)
+      return None
+    return self.scan_qr_from_pil_image(image, upscale=upscale)
 
+  def scan_qr_from_pil_image(self, image: Image.Image,
+                             upscale: bool = True) -> Optional[Dict]:
+    """Scan a QR code from a PIL image. See scan_qr_from_image."""
+    if not self.available:
+      log.debug("QR scanner not available, skipping scan")
+      return None
+
+    try:
       # Convert to RGB if needed (pyzbar works best with RGB)
       if image.mode != 'RGB':
         image = image.convert('RGB')
 
-      image_variants = self._preprocess_image_for_qr(image)
-
-      for idx, variant in enumerate(image_variants):
-        scan_result = self._scan_image_step_up(variant)
+      step_dpis = None if upscale else [150]
+      for idx, variant in enumerate(self._preprocess_image_for_qr(image)):
+        scan_result = self._scan_image_step_up(variant, dpi_steps=step_dpis)
         if not scan_result:
           continue
 

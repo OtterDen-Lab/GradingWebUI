@@ -2252,8 +2252,9 @@ async def rescan_qr_codes(
           page_transforms=region_coords.get("page_transforms"),
           dpi=dpi)
 
-        # Try scanning at this resolution
-        qr_data = qr_scanner.scan_qr_from_image(problem_image_base64)
+        # Try scanning at this resolution. This loop already steps up DPI, so
+        # skip the scanner's own 2x/4x enlargement (it compounds to 3600 DPI).
+        qr_data = qr_scanner.scan_qr_from_image(problem_image_base64, upscale=False)
         if qr_data:
           if not qr_matches_problem_number(qr_data, problem.problem_number):
             log.warning(
