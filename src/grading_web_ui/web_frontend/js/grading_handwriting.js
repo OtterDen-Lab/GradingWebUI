@@ -83,10 +83,26 @@ closeTranscription.addEventListener('click', () => {
     transcriptionDialog.style.display = 'none';
 });
 
+// Problem payloads (including prefetched ones) carry the stored default
+// transcription; use it instead of a /decipher round trip.
+function seedTranscriptionCacheFromProblem(problem) {
+    const text = problem?.transcription;
+    if (!problem?.id || typeof text !== 'string' || !text.trim()) return;
+    if (transcriptionCache[problem.id]?.default) return;
+    transcriptionCache[problem.id] = transcriptionCache[problem.id] || {};
+    transcriptionCache[problem.id].default = {
+        text,
+        model: problem.transcription_model || 'cached'
+    };
+}
+
 // Function to fetch transcription (with caching)
 async function fetchTranscription(problemId, model = 'default') {
     // Keep the configured default separate from explicit tier retries.
     const cacheKey = model === 'default' ? 'default' : model;
+    if (cacheKey === 'default' && currentProblem?.id === problemId) {
+        seedTranscriptionCacheFromProblem(currentProblem);
+    }
 
     // Check cache first
     if (transcriptionCache[problemId] && transcriptionCache[problemId][cacheKey]) {
@@ -182,6 +198,7 @@ async function updateTranscriptionDialog() {
 
     // Check if we have a cached transcription for this problem's configured default.
     const cacheKey = 'default';
+    if (currentProblem.id) seedTranscriptionCacheFromProblem(currentProblem);
     if (transcriptionCache[currentProblem.id] && transcriptionCache[currentProblem.id][cacheKey]) {
         // Show cached transcription immediately
         console.log(`Showing cached transcription for problem ${currentProblem.id}`);

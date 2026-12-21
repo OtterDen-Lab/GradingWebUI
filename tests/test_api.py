@@ -1335,6 +1335,12 @@ def test_decipher_default_uses_bifrost(client, monkeypatch):
   assert cached["transcription_is_effectively_blank"] == 0
   assert cached["transcription_is_relevant"] == 1
 
+  # The stored transcription rides along with the problem payload, so the
+  # grading page can show it without another /decipher round trip.
+  next_response = client.get(f"/api/problems/{session_id}/8/next")
+  assert next_response.status_code == 200
+  assert next_response.json()["transcription"] == "transcribed text"
+
 
 def test_decipher_all_queues_uncached_responses_including_blanks(client, monkeypatch):
   """Batch analysis includes blank responses but leaves cached ones alone by default."""

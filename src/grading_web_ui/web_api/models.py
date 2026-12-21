@@ -125,6 +125,9 @@ class ProblemResponse(BaseModel):
   transcription_is_effectively_blank: Optional[bool] = None
   transcription_is_relevant: Optional[bool] = None
   transcription_model: Optional[str] = None
+  # Cached default-model transcription text, so the grading page can show it
+  # with the prefetched problem instead of a separate /decipher round trip.
+  transcription: Optional[str] = None
 
   # QR code availability flag (for "Show Answer" button)
   has_qr_data: bool = False
