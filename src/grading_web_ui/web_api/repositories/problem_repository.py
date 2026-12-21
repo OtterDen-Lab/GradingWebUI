@@ -656,6 +656,36 @@ class ProblemRepository(BaseRepository[Problem]):
       """, (feedback, *problem_ids))
       return int(cursor.rowcount or 0)
 
+  def get_ungraded_ai_blank(self, session_id: int,
+                            problem_number: int) -> List[Problem]:
+    """Ungraded responses the handwriting analysis judged blank."""
+    with self._get_connection() as conn:
+      return self._execute_and_fetch_all(
+        conn,
+        """
+        SELECT * FROM problems
+        WHERE session_id = ? AND problem_number = ? AND graded = 0
+          AND transcription_is_blank = 1
+        ORDER BY id
+        """,
+        (session_id, problem_number)
+      )
+
+  def clear_ai_blank_flag(self, problem_ids: List[int]) -> int:
+    """Override an AI blank judgment so the response is graded normally."""
+    if not problem_ids:
+      return 0
+    with self._get_connection() as conn:
+      cursor = conn.cursor()
+      placeholders = ",".join("?" for _ in problem_ids)
+      cursor.execute(f"""
+        UPDATE problems
+        SET transcription_is_blank = 0,
+            transcription_is_effectively_blank = 0
+        WHERE id IN ({placeholders})
+      """, tuple(problem_ids))
+      return int(cursor.rowcount or 0)
+
   def bulk_ungrade(self, problem_ids: List[int]) -> int:
     """Reopen graded problems by clearing score/feedback and graded flags."""
     if not problem_ids:

@@ -1518,3 +1518,62 @@ header h1 {
 body.role-ta .instructor-only {
     display: none !important;
 }
+
+/* Bulk blank review dialog */
+.blank-review-grid {
+    flex: 1;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--blank-tile-width, 280px), 1fr));
+    gap: 10px;
+    align-content: start;
+    padding: 2px;
+}
+
+.blank-review-tile {
+    position: relative;
+    border: 3px solid #9ca3af;
+    border-radius: 6px;
+    background: #f9fafb;
+    cursor: pointer;
+    padding: 0;
+    text-align: left;
+    overflow: hidden;
+}
+
+.blank-review-tile img {
+    display: block;
+    width: 100%;
+    min-height: 60px;
+    background: white;
+}
+
+.blank-review-tile .blank-review-label {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    color: white;
+    background: #4b5563;
+}
+
+.blank-review-tile.not-blank {
+    border-color: #2563eb;
+    background: #eff6ff;
+}
+
+.blank-review-tile.not-blank .blank-review-label {
+    background: #2563eb;
+}
+
+.blank-review-tile:not(.not-blank) img {
+    opacity: 0.85;
+}
+
+.blank-review-tile:focus-visible {
+    outline: 3px solid #f59e0b;
+    outline-offset: 2px;
+}

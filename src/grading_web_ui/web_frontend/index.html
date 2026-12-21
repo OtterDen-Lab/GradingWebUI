@@ -512,6 +512,7 @@
                             <button id="show-answer-btn" class="btn btn-secondary" style="display: none;">Show Answer</button>
                             <button id="decipher-btn" class="btn btn-secondary">Decipher Handwriting</button>
                             <button id="decipher-all-btn" class="btn btn-secondary">Analyze All Handwriting</button>
+                            <button id="confirm-blanks-btn" class="btn btn-secondary">Confirm Blanks</button>
                             <small id="decipher-all-status" style="align-self:center;color:var(--gray-700);"></small>
                         </div>
                         <div style="display: flex; gap: 10px; margin-bottom: 6px; flex-wrap: wrap;">
@@ -961,6 +962,27 @@
         </div>
     </div>
 
+    <!-- Bulk Blank Review Dialog -->
+    <div id="blank-review-dialog" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;align-items:center;justify-content:center;">
+        <div style="background:white;border-radius:8px;padding:18px 22px;width:min(1400px,calc(100vw - 32px));height:calc(100vh - 48px);box-sizing:border-box;display:flex;flex-direction:column;">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;">
+                <h3 style="margin:0;">Confirm Blanks</h3>
+                <label style="font-size:13px;color:var(--gray-700);display:flex;align-items:center;gap:6px;">
+                    Size <input id="blank-review-size" type="range" min="160" max="600" step="20" value="280">
+                </label>
+            </div>
+            <p id="blank-review-summary" style="margin:6px 0 10px;color:var(--gray-700);font-size:14px;"></p>
+            <div id="blank-review-grid" class="blank-review-grid"></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;">
+                <small style="color:var(--gray-700);">Click a response (or press <strong>Space</strong> on the focused one) to flip it to <strong>not blank</strong>. Not-blank responses go back into the normal grading queue.</small>
+                <div style="display:flex;gap:10px;">
+                    <button id="blank-review-cancel" class="btn" type="button">Cancel</button>
+                    <button id="blank-review-apply" class="btn btn-primary" type="button">Apply</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Handwriting Transcription Dialog -->
     <div id="transcription-dialog" class="transcription-dialog" style="display: none;">
         <div class="transcription-header">
@@ -1085,6 +1107,7 @@
     <script src="/js/grading_stats.js"></script>
     <script src="/js/grading_finalize.js"></script>
     <script src="/js/grading_handwriting.js"></script>
+    <script src="/js/grading_blank_review.js"></script>
     <script src="/js/grading_answers.js"></script>
     <script src="/js/review.js"></script>
     <script src="/js/feedback_tags.js"></script>

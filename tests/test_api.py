@@ -3054,3 +3054,48 @@ def test_session_import_round_trips_and_ignores_legacy_problem_stats(client):
   problem_one = next(ps for ps in stats["problem_stats"] if ps["problem_number"] == 1)
   assert problem_one["avg_score"] == 4.0
   assert problem_one["num_graded"] == 1
+
+
+def test_suspected_blank_review_flow(client, monkeypatch):
+  """Bulk blank review grades confirmed blanks and requeues the rest."""
+  from grading_web_ui.web_api.routes import problems as problem_routes
+
+  session_id = create_test_session(client, "Blank Review")
+  ids = []
+  for index, ai_blank in enumerate((1, 1, 1, 0), start=1):
+    _, problem_id = seed_submission_with_problem(
+      session_id, document_id=index, student_name=f"Student {index}")
+    with get_db_connection() as conn:
+      conn.execute("UPDATE problems SET transcription_is_blank = ? WHERE id = ?",
+                   (ai_blank, problem_id))
+    ids.append(problem_id)
+
+  listed = client.get(f"/api/problems/session/{session_id}/1/suspected-blanks")
+  assert listed.status_code == 200
+  assert [p["id"] for p in listed.json()["problems"]] == ids[:3]
+
+  monkeypatch.setattr(problem_routes, "get_problem_image_data",
+                      lambda *args, **kwargs: base64.b64encode(b"png").decode())
+  image = client.get(f"/api/problems/{ids[0]}/image.png")
+  assert image.status_code == 200
+  assert image.headers["content-type"] == "image/png"
+  assert image.content == b"png"
+
+  result = client.post(
+    f"/api/problems/session/{session_id}/1/suspected-blanks/review",
+    json={"blank_problem_ids": [ids[0], ids[1], ids[3]],
+          "not_blank_problem_ids": [ids[2]]})
+  assert result.status_code == 200
+  # ids[3] was never an AI blank, so it is ignored rather than graded.
+  assert result.json() == {"marked_blank": 2, "marked_not_blank": 1, "skipped": 1}
+
+  with get_db_connection() as conn:
+    rows = {row["id"]: row for row in conn.execute(
+      "SELECT id, graded, score, is_blank, transcription_is_blank FROM problems "
+      "WHERE session_id = ?", (session_id,))}
+  assert rows[ids[0]]["graded"] == 1 and rows[ids[0]]["score"] == 0
+  assert rows[ids[0]]["is_blank"] == 1
+  assert rows[ids[2]]["graded"] == 0 and rows[ids[2]]["transcription_is_blank"] == 0
+  assert rows[ids[3]]["graded"] == 0
+  assert client.get(
+    f"/api/problems/session/{session_id}/1/suspected-blanks").json()["problems"] == []

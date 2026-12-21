@@ -911,6 +911,11 @@ function setupGradingControls() {
     if (subjectiveBucketCancelBtn) {
         subjectiveBucketCancelBtn.onclick = () => closeSubjectiveBucketDialog();
     }
+    const blankReviewDialogEl = document.getElementById('blank-review-dialog');
+    if (blankReviewDialogEl && blankReviewDialogEl.style.display === 'flex') {
+        return;
+    }
+
     const subjectiveBucketDialog = document.getElementById('subjective-bucket-dialog');
     if (subjectiveBucketDialog) {
         subjectiveBucketDialog.onclick = (event) => {

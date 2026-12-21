@@ -10,14 +10,14 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 from uuid import uuid4
 from time import perf_counter
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Response
 from datetime import datetime
 from typing import Optional
 import base64
 import fitz  # PyMuPDF
 
 from ..models import (ProblemResponse, GradeSubmission, ManualQRCodeSubmission,
-                      SubjectiveTriageSubmission)
+                      SubjectiveTriageSubmission, BlankReviewSubmission)
 from ..database import get_db_connection
 from ..repositories import (ProblemRepository, SubmissionRepository,
                             SessionRepository, ProblemMetadataRepository,
@@ -1683,6 +1683,82 @@ async def get_decipher_all_status(
         job["problem_number"] != problem_number:
       raise HTTPException(status_code=404, detail="Handwriting analysis job not found")
     return dict(job)
+
+
+@router.get("/session/{session_id}/{problem_number}/suspected-blanks")
+async def list_suspected_blanks(
+  session_id: int,
+  problem_number: int,
+  current_user: dict = Depends(require_session_access())
+):
+  """List ungraded responses the handwriting analysis judged blank."""
+  problems = ProblemRepository().get_ungraded_ai_blank(session_id, problem_number)
+  return {
+    "problems": [
+      {
+        "id": problem.id,
+        "submission_id": problem.submission_id,
+        "transcription": problem.transcription,
+        "transcription_is_effectively_blank":
+          problem.transcription_is_effectively_blank,
+      }
+      for problem in problems
+    ]
+  }
+
+
+@router.get("/{problem_id}/image.png")
+async def get_problem_image_png(
+  problem_id: int,
+  current_user: dict = Depends(get_current_user)
+):
+  """Serve one response crop as a PNG for lightweight thumbnail grids."""
+  problem = ProblemRepository().get_by_id(problem_id)
+  if not problem:
+    raise HTTPException(status_code=404, detail="Problem not found")
+  if current_user["role"] != "instructor":
+    from ..repositories.session_assignment_repository import SessionAssignmentRepository
+    if not SessionAssignmentRepository().is_user_assigned(
+        problem.session_id, current_user["user_id"]):
+      raise HTTPException(status_code=403, detail="You do not have access to this grading session")
+  image_data = await asyncio.to_thread(get_problem_image_data, problem)
+  return Response(content=base64.b64decode(image_data), media_type="image/png",
+                  headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.post("/session/{session_id}/{problem_number}/suspected-blanks/review")
+async def review_suspected_blanks(
+  session_id: int,
+  problem_number: int,
+  review: BlankReviewSubmission,
+  current_user: dict = Depends(require_session_access())
+):
+  """Apply bulk blank-review decisions.
+
+  Confirmed blanks are graded exactly like typing '-' (score 0, manual blank).
+  Rejected ones keep their transcription but lose the AI blank flag so they
+  return to the normal grading queue.
+  """
+  problem_repo = ProblemRepository()
+  eligible = {
+    problem.id for problem in problem_repo.get_ungraded_ai_blank(
+      session_id, problem_number)
+  }
+  blank_ids = sorted(set(review.blank_problem_ids) & eligible)
+  not_blank_ids = sorted(
+    (set(review.not_blank_problem_ids) & eligible) - set(blank_ids))
+
+  marked = problem_repo.bulk_mark_as_blank(blank_ids, None)
+  triage_repo = SubjectiveTriageRepository()
+  for problem_id in blank_ids:
+    triage_repo.clear(problem_id)
+  cleared = problem_repo.clear_ai_blank_flag(not_blank_ids)
+  return {
+    "marked_blank": marked,
+    "marked_not_blank": cleared,
+    "skipped": len(set(review.blank_problem_ids) | set(review.not_blank_problem_ids))
+      - len(blank_ids) - len(not_blank_ids),
+  }
 
 
 @router.get("/{session_id}/{problem_number}/graded")

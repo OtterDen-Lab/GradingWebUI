@@ -154,6 +154,12 @@ class GradeSubmission(BaseModel):
   feedback: Optional[str] = None
 
 
+class BlankReviewSubmission(BaseModel):
+  """Grader decisions from the bulk blank-review dialog."""
+  blank_problem_ids: List[int] = Field(default_factory=list)
+  not_blank_problem_ids: List[int] = Field(default_factory=list)
+
+
 class ManualQRCodeSubmission(BaseModel):
   """Request model for manually pasting decoded QR payload JSON."""
   payload_text: str = Field(..., min_length=2, max_length=20000)
