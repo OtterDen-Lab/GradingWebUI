@@ -1592,21 +1592,28 @@ function showNameBoxSelectionInterface(previewData) {
     };
     img.src = `data:image/png;base64,${previewData.page_image}`;
 
-    canvas.addEventListener('mousedown', (event) => {
-        if (!nameBoxSelectionState) return;
+    // Pointer capture keeps the drag alive when the cursor leaves the canvas;
+    // getCanvasPoint clamps those positions to the image edge.
+    canvas.addEventListener('pointerdown', (event) => {
+        if (!nameBoxSelectionState || event.button !== 0) return;
+        event.preventDefault();
+        canvas.setPointerCapture(event.pointerId);
         const point = getCanvasPoint(event, canvas);
         nameBoxSelectionState.dragStart = point;
         nameBoxSelectionState.dragCurrent = point;
         drawNameBoxSelection();
     });
 
-    canvas.addEventListener('mousemove', (event) => {
+    canvas.addEventListener('pointermove', (event) => {
         if (!nameBoxSelectionState || !nameBoxSelectionState.dragStart) return;
         nameBoxSelectionState.dragCurrent = getCanvasPoint(event, canvas);
         drawNameBoxSelection();
     });
 
     const finalizeDragSelection = (event) => {
+        if (canvas.hasPointerCapture(event.pointerId)) {
+            canvas.releasePointerCapture(event.pointerId);
+        }
         if (!nameBoxSelectionState || !nameBoxSelectionState.dragStart) return;
         nameBoxSelectionState.dragCurrent = getCanvasPoint(event, canvas);
         const rect = rectFromPoints(nameBoxSelectionState.dragStart, nameBoxSelectionState.dragCurrent);
@@ -1618,8 +1625,8 @@ function showNameBoxSelectionInterface(previewData) {
         drawNameBoxSelection();
     };
 
-    canvas.addEventListener('mouseup', finalizeDragSelection);
-    canvas.addEventListener('mouseleave', finalizeDragSelection);
+    canvas.addEventListener('pointerup', finalizeDragSelection);
+    canvas.addEventListener('pointercancel', finalizeDragSelection);
 
     document.getElementById('reset-name-box-btn').onclick = () => {
         if (!nameBoxSelectionState) return;
