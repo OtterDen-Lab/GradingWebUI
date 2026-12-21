@@ -1504,13 +1504,11 @@ async def process_exam_names(
       matched_count = base_matched + matched
 
       current_step["count"] += 1
-      progress_repo = SessionRepository()
-      progress_session = progress_repo.get_by_id(session_id)
-      progress_session.total_exams = total
-      progress_session.processed_exams = processed_count
-      progress_session.matched_exams = matched_count
-      progress_session.processing_message = message
-      progress_repo.update(progress_session)
+      # Column-only write: reading and rewriting the session (with its
+      # alignment composites in metadata) cost ~0.2 s per message.
+      SessionRepository().update_progress(
+        session_id, total=total, processed=processed_count,
+        matched=matched_count, message=message)
 
       progress_percent = min(100,
                              int((current_step["count"] / total_steps) * 100))
@@ -1770,13 +1768,11 @@ async def process_exam_splits(
       matched_count = base_matched + matched
 
       current_step["count"] += step_increment
-      progress_repo = SessionRepository()
-      progress_session = progress_repo.get_by_id(session_id)
-      progress_session.total_exams = total
-      progress_session.processed_exams = processed_count
-      progress_session.matched_exams = matched_count
-      progress_session.processing_message = message
-      progress_repo.update(progress_session)
+      # Column-only write: reading and rewriting the session (with its
+      # alignment composites in metadata) cost ~0.2 s per message.
+      SessionRepository().update_progress(
+        session_id, total=total, processed=processed_count,
+        matched=matched_count, message=message)
 
       progress_percent = min(100,
                              int((current_step["count"] / total_steps) * 100))

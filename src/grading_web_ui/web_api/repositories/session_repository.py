@@ -200,12 +200,14 @@ class SessionRepository(BaseRepository[GradingSession]):
 
   def update_progress(self, session_id: int, total: Optional[int] = None,
                      processed: Optional[int] = None,
-                     matched: Optional[int] = None) -> None:
+                     matched: Optional[int] = None,
+                     message: Optional[str] = None) -> None:
     """
     Update progress counters.
 
     Common operation during upload processing.
-    Only updates non-None values.
+    Only updates non-None values, and never touches metadata, which can hold
+    tens of MB of alignment composites.
 
     Args:
       session_id: Session primary key
@@ -228,6 +230,9 @@ class SessionRepository(BaseRepository[GradingSession]):
       if matched is not None:
         updates.append("matched_exams = ?")
         params.append(matched)
+      if message is not None:
+        updates.append("processing_message = ?")
+        params.append(message)
 
       if updates:
         updates.append("updated_at = CURRENT_TIMESTAMP")

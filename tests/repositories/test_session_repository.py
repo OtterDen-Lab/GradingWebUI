@@ -245,6 +245,21 @@ class TestSessionRepositoryUpdate:
     assert retrieved.processed_exams == 75  # Updated
     assert retrieved.matched_exams == 30  # Unchanged
 
+  def test_update_progress_sets_message_without_touching_metadata(
+      self, test_db, sample_session):
+    """Progress updates run several times per exam region; they must not
+    rewrite metadata (which can hold large alignment composites)."""
+    repo = SessionRepository(test_db)
+    created = repo.create(sample_session)
+    repo.update_metadata(created.id, {"alignment_assets": {"composites": {"0": "x"}}})
+
+    repo.update_progress(created.id, processed=3, message="Exam 3/10")
+
+    retrieved = repo.get_by_id(created.id)
+    assert retrieved.processing_message == "Exam 3/10"
+    assert retrieved.processed_exams == 3
+    assert retrieved.metadata["alignment_assets"] == {"composites": {"0": "x"}}
+
   def test_update_metadata(self, test_db, sample_session):
     """Test updating just metadata field."""
     repo = SessionRepository(test_db)
