@@ -106,11 +106,19 @@ def question_layouts(yaml_text: Optional[str]) -> Dict[int, Dict[str, List[Dict[
       if not isinstance(placement, dict) or not isinstance(placement.get("number"), int):
         continue
       entry = layouts.setdefault(placement["number"], {"regions": [], "qr_regions": []})
+      # Legacy-spaced questions can still carry regions for their extra
+      # answer pages; those regions say nothing about where the question
+      # starts.
+      entry["allocated"] = placement.get("boundary_status", "allocated") == "allocated"
       for key in ("regions", "qr_regions"):
         for region in placement.get(key) or []:
           if _valid_region(region):
             entry[key].append({k: region[k] for k in _REGION_KEYS})
   return layouts
+
+
+def _is_allocated(entry: Dict[str, Any]) -> bool:
+  return bool(entry["regions"]) and entry.get("allocated", True)
 
 
 def has_scan_layout(yaml_text: Optional[str]) -> bool:
@@ -127,7 +135,7 @@ def layout_split_fractions(
   Returns {} unless every question is allocated, since a partial set of
   lines would merge or misnumber questions.
   """
-  if not layouts or any(not entry["regions"] for entry in layouts.values()):
+  if not layouts or any(not _is_allocated(entry) for entry in layouts.values()):
     return {}
   splits: Dict[int, set] = {}
   for number in sorted(layouts):
@@ -147,23 +155,34 @@ def layout_split_plan(
   """Split lines and page-break decisions from the printed layout.
 
   Returns {"splits": {0-based page: [fractions]}, "page_breaks": {0-based
-  page: bool}, "known_pages": [0-based pages]} or None when no question has
-  allocated bounds.
+  page: bool}, "known_pages": [0-based pages]} or None when the layout
+  has no regions at all.
 
-  A page is "known" when an allocated question's region lies on it; its
-  split lines come from the layout. page_breaks[p] is decided for every
+  A page is "known" when an allocated question's region lies on it, or it
+  is an extra answer page of a legacy-spaced question; its split lines come
+  from the layout (none, for an extra answer page). page_breaks[p] is decided for every
   boundary whose next page is known: it breaks only when a question is first
   on that page (and that question's in-page line is dropped in favour of the
   boundary). Continuation pages (extra_pages) therefore never break.
-  Questions laid out with legacy spacing have no regions; their pages are
-  left out so the caller can fall back to line detection there.
+  Legacy-spaced questions only have regions for their extra answer pages;
+  the pages they start on are left out so the caller can fall back to line
+  detection there.
   """
-  allocated = {number: entry for number, entry in layouts.items() if entry["regions"]}
-  if not allocated:
+  allocated = {number: entry for number, entry in layouts.items()
+               if _is_allocated(entry)}
+  # Extra answer pages of legacy-spaced questions: the question continues
+  # onto them, so nothing starts there and the boundary before them is not
+  # a break.
+  continuation_pages = {int(region["page"]) - 1
+                        for entry in layouts.values()
+                        if entry["regions"] and not _is_allocated(entry)
+                        for region in entry["regions"]}
+  if not allocated and not continuation_pages:
     return None
 
-  known_pages = sorted({int(region["page"]) - 1
-                        for entry in allocated.values() for region in entry["regions"]})
+  known_pages = {int(region["page"]) - 1
+                 for entry in allocated.values() for region in entry["regions"]}
+  known_pages = sorted(known_pages | continuation_pages)
   splits: Dict[int, set] = {}
   starts = []
   for number in sorted(allocated):

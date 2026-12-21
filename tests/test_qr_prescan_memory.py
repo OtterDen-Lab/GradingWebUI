@@ -382,6 +382,49 @@ def test_layout_split_plan_keeps_extra_pages_open_with_a_legacy_question():
   assert layout_split_plan({1: {"regions": [], "qr_regions": []}}) is None
 
 
+def test_legacy_question_extra_pages_do_not_count_as_question_starts():
+  """QuizGenerator records regions for the extra answer pages of a
+  legacy-spaced question. Those pages continue the question; reading them as
+  allocated starts put a break before every extra page."""
+  from grading_web_ui.web_api.services.scan_layout import (
+    layout_split_fractions, layout_split_plan, question_layouts)
+
+  yaml_text = """
+questions:
+  - scan_layout:
+      placements:
+        - number: 1
+          boundary_status: allocated
+          regions: [{page: 1, left: 0.07, top: 0.3, right: 0.93, bottom: 0.95}]
+          qr_regions: []
+  - scan_layout:
+      placements:
+        - number: 2
+          boundary_status: unsupported_legacy_spacing
+          regions: [{page: 3, left: 0.07, top: 0.07, right: 0.93, bottom: 0.95}]
+          qr_regions: [{page: 2, left: 0.8, top: 0.1, right: 0.9, bottom: 0.15}]
+  - scan_layout:
+      placements:
+        - number: 3
+          boundary_status: unsupported_legacy_spacing
+          regions: [{page: 5, left: 0.07, top: 0.07, right: 0.93, bottom: 0.95}]
+          qr_regions: [{page: 4, left: 0.8, top: 0.1, right: 0.9, bottom: 0.15}]
+"""
+  layouts = question_layouts(yaml_text)
+  plan = layout_split_plan(layouts)
+  # Q2 continues onto page 3 and Q3 onto page 5: no break before either.
+  assert plan["page_breaks"] == {1: False, 3: False}
+  assert plan["splits"] == {0: [0.3]}
+  # Pages where Q2/Q3 start are left to line detection / the default break.
+  assert plan["known_pages"] == [0, 2, 4]
+  assert layout_split_fractions(layouts) == {}
+
+  # Even with no allocated question at all, extra pages stay unbroken.
+  only_legacy = layouts.copy()
+  del only_legacy[1]
+  assert layout_split_plan(only_legacy)["page_breaks"] == {1: False, 3: False}
+
+
 def test_handwriting_requests_overlap_across_exams(tmp_path, monkeypatch):
   """One slow handwriting call must not hold up splitting the next exam, and
   every result still lands on its own problem."""
