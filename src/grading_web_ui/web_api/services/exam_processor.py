@@ -47,9 +47,9 @@ def _env_int(name: str, default: int) -> int:
 # Process-wide cap on load-time handwriting requests to Bifrost. Splitting can
 # produce regions far faster than the model answers, so without a shared cap an
 # upload keeps Bifrost saturated (and starves interactive requests).
-# Four of the model server's eight slots: an upload keeps it busy while the
-# rest stays free for graders clicking "Decipher" or running "Analyze All".
-HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 4)
+# Seven of the model server's eight slots: uploads are model-bound, and one
+# slot stays free for graders clicking "Decipher". Override with the env var.
+HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 7)
 _HANDWRITING_LOAD_SLOTS = threading.BoundedSemaphore(HANDWRITING_LOAD_CONCURRENCY)
 
 
