@@ -60,7 +60,8 @@ class ExamProcessor:
       name_rect: Optional[dict] = None,
       qr_prescan_dpi_steps: Optional[List[int]] = None,
       handwriting_analysis_enabled: bool = False,
-      handwriting_user_id: Optional[int] = None
+      handwriting_user_id: Optional[int] = None,
+      qr_layout: Optional[Dict[int, List[Dict[str, float]]]] = None
   ):
     """
         Initialize exam processor.
@@ -85,6 +86,9 @@ class ExamProcessor:
     self.problem_service = ProblemService()
     self.handwriting_analysis_enabled = handwriting_analysis_enabled
     self.handwriting_user_id = handwriting_user_id
+    # Question number -> QR boxes from the quiz template (scan_layout); page
+    # numbers are 1-based as exported by Typst.
+    self.qr_layout = qr_layout or {}
     if qr_prescan_dpi_steps is None:
       self.qr_prescan_dpi_steps = list(PRESCAN_DPI_STEPS)
     else:
@@ -641,6 +645,19 @@ class ExamProcessor:
           end_page_y_pct=end_pct if start_page != end_page else None,
           page_transforms=page_transforms, dpi=dpi)
 
+      def scan_layout_qr(local_doc, problem_num) -> Optional[dict]:
+        for box in self.qr_layout.get(problem_num, []):
+          page_index = int(box["page"]) - 1
+          if not 0 <= page_index < local_doc.page_count:
+            continue
+          crop = self.problem_service.render_page_fraction(
+            local_doc, page_index, box, page_transforms=page_transforms,
+            dpi=300, pad=0.5)
+          qr_data = self.qr_scanner.scan_qr_from_pil_image(crop, upscale=True)
+          if qr_data:
+            return qr_data
+        return None
+
       def scan_region(region, local_doc, base_image) -> Optional[dict]:
         """Step up through the configured DPIs until a matching QR decodes.
 
@@ -653,11 +670,18 @@ class ExamProcessor:
           log.info(
             f"Pre-scan problem {problem_num}/{total_prescan} at {dpi} DPI"
           )
-          image = base_image if dpi == 150 else render_region(local_doc, region, dpi)
-          # The DPI loop already re-renders at higher resolution, so do not let
-          # the scanner also enlarge this render (that compounds to 1200+ DPI).
-          qr_data = self.qr_scanner.scan_qr_from_pil_image(image, upscale=False)
-          del image
+          if dpi_index == 0:
+            # First step does the work: a small layout crop at 300 DPI when the
+            # quiz template says where the code is, else the 150 DPI region.
+            # Both get the 2x/4x LANCZOS upscale that dense printed codes need;
+            # it is cheap here because neither image is a large render.
+            qr_data = scan_layout_qr(local_doc, problem_num)
+            if qr_data is None:
+              qr_data = self.qr_scanner.scan_qr_from_pil_image(base_image, upscale=True)
+          else:
+            image = render_region(local_doc, region, dpi)
+            qr_data = self.qr_scanner.scan_qr_from_pil_image(image, upscale=False)
+            del image
           if qr_data and not qr_matches_problem_number(qr_data, problem_num):
             log.warning(
               "Pre-scan problem %s: ignoring QR payload for question %s",

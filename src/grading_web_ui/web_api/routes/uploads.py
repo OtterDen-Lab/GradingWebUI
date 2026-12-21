@@ -34,6 +34,7 @@ import logging
 import asyncio
 import concurrent.futures
 import threading
+from ..services.scan_layout import qr_regions_by_question
 from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD
 from ..services.qr_scanner import QRScanner
 from lms_interface.canvas_interface import CanvasInterface
@@ -1675,8 +1676,12 @@ async def process_exam_splits(
       qr_prescan_dpi_steps=qr_prescan_dpi_steps,
       handwriting_analysis_enabled=_parse_bool_value(
         session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True),
-      handwriting_user_id=session_data.get("canvas_credential_user_id")
+      handwriting_user_id=session_data.get("canvas_credential_user_id"),
+      qr_layout=qr_regions_by_question(session_data.get(QUIZ_YAML_TEXT_KEY))
     )
+    if getattr(processor, "qr_layout", None):
+      log.info("Using quiz scan layout for QR pre-scan (%d questions)",
+               len(processor.qr_layout))
     loop = asyncio.get_event_loop()
     matched, unmatched = await loop.run_in_executor(
       None,

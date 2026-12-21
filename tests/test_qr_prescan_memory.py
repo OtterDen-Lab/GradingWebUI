@@ -67,27 +67,88 @@ def test_pyzbar_decodes_are_bounded_but_not_fully_serialized():
   assert qr_module._QR_DECODE_CONCURRENCY >= 2
 
 
-def test_prescan_never_decodes_above_the_rendered_dpi(tmp_path, monkeypatch):
-  """At max DPI 300, no decoded image may exceed a 300 DPI render of a region."""
+def _blank_exam(tmp_path):
   pdf_path = tmp_path / "exam.pdf"
   document = fitz.open()
   document.new_page(width=612, height=792)
   document.save(pdf_path)
   document.close()
+  return pdf_path
 
+
+def test_prescan_without_layout_upscales_only_the_150_dpi_render(
+    tmp_path, monkeypatch):
+  """No layout: 2x/4x of the 150 DPI region (what read real codes well), and
+  higher DPI steps are decoded as rendered, never upscaled."""
   processor = ExamProcessor(qr_prescan_dpi_steps=[150, 300])
   processor.qr_scanner.available = True
   sizes = _record_decoded_sizes(monkeypatch, processor.qr_scanner)
 
   _, problems = processor.redact_and_extract_regions(
-    pdf_path, split_points={0: [0.5]}, skip_first_region=False)
+    _blank_exam(tmp_path), split_points={0: [0.5]}, skip_first_region=False)
 
   assert len(problems) == 2
-  max_width_at_300 = 612 * 300 // 72 + 1
-  assert sizes
-  assert max(width for width, _ in sizes) <= max_width_at_300
-  # region_height still reflects the 150 DPI render, as before.
+  width_150, width_300 = 612 * 150 // 72, 612 * 300 // 72
+  assert max(width for width, _ in sizes) <= 4 * width_150 + 1
+  assert {w for w, _ in sizes} & {width_300, width_300 + 1}
+  assert not [w for w, _ in sizes if width_300 + 1 < w < 2 * width_300]
   assert all(p.region_coords["region_height"] in (825, 826) for p in problems)
+
+
+def test_prescan_with_layout_decodes_a_small_crop_first(tmp_path, monkeypatch):
+  layout = {1: [{"page": 1, "left": 0.8, "top": 0.05, "right": 0.87, "bottom": 0.1}]}
+  processor = ExamProcessor(qr_prescan_dpi_steps=[150, 300], qr_layout=layout)
+  processor.qr_scanner.available = True
+  sizes = []
+
+  def fake_decode(image):
+    sizes.append(image.size)
+    if image.size[0] < 600:  # only the layout crop "contains" the code
+      return [{"question_number": 1, "max_points": 4, "encrypted_data": "s"}]
+    return []
+
+  monkeypatch.setattr(processor.qr_scanner, "_decode_qr_codes", fake_decode)
+
+  _, problems = processor.redact_and_extract_regions(
+    _blank_exam(tmp_path), split_points={0: [0.5]}, skip_first_region=False)
+
+  assert problems[0].max_points == 4.0
+  # Problem 2 has no layout entry, so it never hits the crop path.
+  assert problems[1].max_points is None
+  # 0.07 x 0.05 of a 300 DPI page plus 0.5 padding each side: ~2x the box.
+  assert any(350 <= w <= 365 and 338 <= h <= 352 for w, h in sizes)
+
+
+def test_qr_layout_parsing_reads_scan_layout_from_yaml():
+  from grading_web_ui.web_api.services.scan_layout import qr_regions_by_question
+
+  yaml_text = """
+name: Midterm
+questions:
+  5:
+    Dot product:
+      class: VectorDot
+      scan_layout:
+        version: 1
+        coordinates: page_fraction_top_left
+        placements:
+          - number: 2
+            boundary_status: allocated
+            regions: []
+            qr_regions:
+              - {page: 1, left: 0.8, top: 0.1, right: 0.88, bottom: 0.16}
+          - number: 7
+            qr_regions:
+              - {page: 3, left: 0.8, top: 0.5, right: 0.88, bottom: 0.56}
+              - {page: 3, left: 2.0, top: 0.5, right: 0.88, bottom: 0.56}
+"""
+  layout = qr_regions_by_question(yaml_text)
+  assert layout == {
+    2: [{"page": 1, "left": 0.8, "top": 0.1, "right": 0.88, "bottom": 0.16}],
+    7: [{"page": 3, "left": 0.8, "top": 0.5, "right": 0.88, "bottom": 0.56}],
+  }
+  assert qr_regions_by_question(None) == {}
+  assert qr_regions_by_question("not: [valid") == {}
 
 
 def test_prescan_sends_handwriting_the_150_dpi_crop(tmp_path, monkeypatch):
@@ -178,3 +239,37 @@ def test_load_time_handwriting_requests_share_one_bifrost_slot(monkeypatch):
 
   assert module.HANDWRITING_LOAD_CONCURRENCY == 1
   assert active["peak"] == 1
+
+
+def test_page_fraction_clip_matches_aligned_full_page_crop():
+  """The clip-only render must land on the same content as cropping the full
+  aligned page (rotation + padding + offset from alignment)."""
+  import numpy as np
+
+  from grading_web_ui.web_api.services.problem_service import ProblemService
+
+  document = fitz.open()
+  page = document.new_page(width=612, height=792)
+  page.draw_rect(fitz.Rect(500, 60, 560, 120), color=(0, 0, 0), fill=(0, 0, 0))
+  transforms = {"0": {"target_width": 1275, "target_height": 1650,
+                      "rotation_deg": 0.8, "padded_width": 1300,
+                      "padded_height": 1670, "pad_left": 6, "pad_top": 4,
+                      "offset_x": 9, "offset_y": -7, "canvas_width": 1310,
+                      "canvas_height": 1680}}
+  service = ProblemService()
+  full = service._render_transformed_region(
+    document, 0, 0, 792, 0.0, 1.0, transforms, 300)
+  dark = np.argwhere(np.asarray(full.convert("L")) < 128)
+  (top, left), (bottom, right) = dark.min(axis=0), dark.max(axis=0)
+  box = {"left": left / full.width, "top": top / full.height,
+         "right": right / full.width, "bottom": bottom / full.height}
+
+  crop = service.render_page_fraction(
+    document, 0, box, page_transforms=transforms, dpi=300, pad=0.25)
+
+  dark_crop = np.argwhere(np.asarray(crop.convert("L")) < 128)
+  assert len(dark_crop) > 0.9 * len(dark)
+  # Square of black is centered in the padded crop (within a few pixels).
+  center = dark_crop.mean(axis=0)
+  assert abs(center[0] - crop.height / 2) < 8
+  assert abs(center[1] - crop.width / 2) < 8

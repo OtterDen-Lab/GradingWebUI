@@ -165,6 +165,78 @@ class ProblemService:
                                           start_y_pct, end_page_y_pct,
                                           page_transforms, dpi)
 
+  def render_page_fraction(self, pdf_document: fitz.Document, page_number: int,
+                           box: Dict[str, float], page_transforms: Optional[Dict] = None,
+                           dpi: int = 150, pad: float = 0.0) -> Image.Image:
+    """Render only a page-fraction box (left/top/right/bottom) of the aligned page.
+
+    Box coordinates are fractions of the aligned page canvas (the same canvas
+    split regions are cut from), so quiz-template layout lines up with them.
+    The box is mapped back through the alignment transform to a clip on the
+    scanned page and only that clip is rasterized. ``pad`` grows the box on
+    every side by a multiple of its larger dimension.
+    """
+    page = pdf_document[page_number]
+    transform = (page_transforms or {}).get(str(page_number))
+    if transform and dpi != ALIGNMENT_BASE_DPI:
+      transform = _scale_transform(transform, dpi / ALIGNMENT_BASE_DPI)
+    page_px_w = page.rect.width * dpi / 72.0
+    page_px_h = page.rect.height * dpi / 72.0
+    canvas_w = (transform or {}).get("canvas_width") or (transform or {}).get("target_width") or page_px_w
+    canvas_h = (transform or {}).get("canvas_height") or (transform or {}).get("target_height") or page_px_h
+
+    margin = max((box["right"] - box["left"]) * canvas_w,
+                 (box["bottom"] - box["top"]) * canvas_h) * pad
+    x0 = box["left"] * canvas_w - margin
+    y0 = box["top"] * canvas_h - margin
+    x1 = box["right"] * canvas_w + margin
+    y1 = box["bottom"] * canvas_h + margin
+
+    rotation_deg = 0.0
+    if transform:
+      target_w = transform.get("target_width") or page_px_w
+      target_h = transform.get("target_height") or page_px_h
+      rotation_deg = float(transform.get("rotation_deg", 0.0) or 0.0)
+      # Rotation with expand=True grows the image; recover its size exactly.
+      theta = math.radians(rotation_deg)
+      rotated_w = abs(target_w * math.cos(theta)) + abs(target_h * math.sin(theta))
+      rotated_h = abs(target_w * math.sin(theta)) + abs(target_h * math.cos(theta))
+      shift_x = transform.get("pad_left", 0) + transform.get("offset_x", 0)
+      shift_y = transform.get("pad_top", 0) + transform.get("offset_y", 0)
+
+      def to_source(x: float, y: float) -> Tuple[float, float]:
+        x -= shift_x
+        y -= shift_y
+        x -= rotated_w / 2.0
+        y -= rotated_h / 2.0
+        # PIL rotates counter-clockwise for positive angles in screen coords;
+        # undo that rotation.
+        cos_t, sin_t = math.cos(theta), math.sin(theta)
+        sx = x * cos_t - y * sin_t
+        sy = x * sin_t + y * cos_t
+        sx += target_w / 2.0
+        sy += target_h / 2.0
+        return sx * page_px_w / target_w, sy * page_px_h / target_h
+
+      corners = [to_source(x, y) for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))]
+      xs = [c[0] for c in corners]
+      ys = [c[1] for c in corners]
+      sx0, sy0, sx1, sy1 = min(xs), min(ys), max(xs), max(ys)
+    else:
+      sx0, sy0, sx1, sy1 = x0, y0, x1, y1
+
+    to_pt = 72.0 / dpi
+    clip = fitz.Rect(sx0 * to_pt, sy0 * to_pt, sx1 * to_pt, sy1 * to_pt) & page.rect
+    if clip.is_empty:
+      return Image.new('RGB', (1, 1), color='white')
+    pix = page.get_pixmap(dpi=dpi, clip=clip)
+    image = Image.frombytes("RGB" if pix.n < 4 else "RGBA", (pix.width, pix.height), pix.samples)
+    if image.mode != 'RGB':
+      image = image.convert('RGB')
+    if rotation_deg:
+      image = image.rotate(rotation_deg, expand=True, fillcolor='white')
+    return image
+
   def _render_cross_page_region(self, pdf_document: fitz.Document,
                                 start_page: int, start_y: float,
                                 end_page: int, end_y: float,

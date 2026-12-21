@@ -116,6 +116,9 @@ def _qr_decode_concurrency() -> int:
 
 _QR_DECODE_CONCURRENCY = _qr_decode_concurrency()
 _PYZBAR_DECODE_SLOTS = threading.BoundedSemaphore(_QR_DECODE_CONCURRENCY)
+# Upscaled images are the large allocations (4x of a full-page region is
+# ~100 MB); bound how many exist at once, not just how many decode at once.
+_QR_UPSCALE_SLOTS = threading.BoundedSemaphore(_QR_DECODE_CONCURRENCY)
 
 
 @dataclass
@@ -323,16 +326,18 @@ class QRScanner:
       dpi_steps = [150, 300, 600]
 
     for dpi in dpi_steps:
-      scaled = image
-      if dpi != 150:
+      if dpi == 150:
+        decoded = self._decode_qr_codes(
+          image if image.mode == 'RGB' else image.convert('RGB'))
+      else:
         scale = dpi / 150.0
         new_size = (int(image.width * scale), int(image.height * scale))
-        scaled = image.resize(new_size, Image.Resampling.LANCZOS)
-
-      if scaled.mode != 'RGB':
-        scaled = scaled.convert('RGB')
-
-      decoded = self._decode_qr_codes(scaled)
+        with _QR_UPSCALE_SLOTS:
+          scaled = image.resize(new_size, Image.Resampling.LANCZOS)
+          if scaled.mode != 'RGB':
+            scaled = scaled.convert('RGB')
+          decoded = self._decode_qr_codes(scaled)
+          del scaled
       if decoded:
         if debug_label:
           log.debug(
