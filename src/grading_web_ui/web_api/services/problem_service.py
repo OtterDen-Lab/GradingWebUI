@@ -14,6 +14,24 @@ from ..repositories import ProblemRepository, SubmissionRepository
 
 log = logging.getLogger(__name__)
 
+# Alignment composites (manual_alignment.py) are rendered at this DPI, so the
+# pixel values in stored page_transforms are in this resolution.
+ALIGNMENT_BASE_DPI = 150
+_TRANSFORM_PIXEL_KEYS = (
+  "target_width", "target_height", "pad_left", "pad_top", "padded_width",
+  "padded_height", "offset_x", "offset_y", "canvas_width", "canvas_height",
+)
+
+
+def _scale_transform(transform: Dict, scale: float) -> Dict:
+  """Return a copy of a page transform with pixel fields scaled."""
+  scaled = dict(transform)
+  for key in _TRANSFORM_PIXEL_KEYS:
+    value = scaled.get(key)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+      scaled[key] = int(round(value * scale))
+  return scaled
+
 
 class ProblemService:
   """Business logic for problem operations"""
@@ -243,6 +261,11 @@ class ProblemService:
     transform = None
     if page_transforms:
       transform = page_transforms.get(str(page_number))
+    if transform and dpi != ALIGNMENT_BASE_DPI:
+      # Alignment transforms are measured in 150 DPI pixels. Scale them to
+      # this render, otherwise the target_width resize below shrinks every
+      # higher-DPI render back to 150 DPI and the extra resolution is lost.
+      transform = _scale_transform(transform, dpi / ALIGNMENT_BASE_DPI)
 
     target_width = transform.get("target_width") if transform else None
     target_height = transform.get("target_height") if transform else None

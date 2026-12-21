@@ -35,6 +35,20 @@ PRESCAN_DPI_STEPS = [150, 300, 600]
 NAME_SIMILARITY_THRESHOLD = 98  # Percentage threshold for auto-accepting fuzzy name matches
 
 
+def _env_int(name: str, default: int) -> int:
+  try:
+    return max(1, int(os.environ.get(name, default)))
+  except ValueError:
+    return default
+
+
+# Process-wide cap on load-time handwriting requests to Bifrost. Splitting can
+# produce regions far faster than the model answers, so without a shared cap an
+# upload keeps Bifrost saturated (and starves interactive requests).
+HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 1)
+_HANDWRITING_LOAD_SLOTS = threading.BoundedSemaphore(HANDWRITING_LOAD_CONCURRENCY)
+
+
 class ExamProcessor:
   """
     Reusable exam processing logic extracted from Assignment__Exam.
@@ -105,10 +119,11 @@ class ExamProcessor:
       prompt += f"\n\nAdditional transcription instructions:\n{extra}"
     try:
       selection = get_default_model(self.handwriting_user_id)
-      response, usage = ai_helper.AI_Helper__Bifrost().query_ai(
-          prompt, attachments=[("png", image_base64)],
-          candidate_models=[selection["model_id"]], max_response_tokens=4096,
-          json_output=True)
+      with _HANDWRITING_LOAD_SLOTS:
+        response, usage = ai_helper.AI_Helper__Bifrost().query_ai(
+            prompt, attachments=[("png", image_base64)],
+            candidate_models=[selection["model_id"]], max_response_tokens=4096,
+            json_output=True)
       payload = json.loads(response)
       if not isinstance(payload, dict) or not isinstance(payload.get("is_blank"), bool):
         raise ValueError("invalid handwriting-analysis JSON")

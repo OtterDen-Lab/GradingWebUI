@@ -119,3 +119,62 @@ def test_prescan_sends_handwriting_the_150_dpi_crop(tmp_path, monkeypatch):
 
   assert sorted(crops) == [(1275, 825), (1275, 825)]
   assert [p.transcription for p in problems] == ["x", "x"]
+
+
+def test_aligned_renders_keep_their_requested_dpi():
+  """Alignment transforms are in 150 DPI pixels; scale them, don't downsample."""
+  from grading_web_ui.web_api.services.problem_service import ProblemService
+
+  document = fitz.open()
+  document.new_page(width=612, height=792)
+  transforms = {"0": {"target_width": 1275, "target_height": 1650,
+                      "rotation_deg": 0.3, "padded_width": 1285,
+                      "padded_height": 1660, "offset_x": 2, "offset_y": -3,
+                      "canvas_width": 1290, "canvas_height": 1665}}
+  service = ProblemService()
+
+  at_150 = service.render_region_image(
+    document, 0, 0, 0, 396, 0.0, 0.5, page_transforms=transforms, dpi=150)
+  at_300 = service.render_region_image(
+    document, 0, 0, 0, 396, 0.0, 0.5, page_transforms=transforms, dpi=300)
+
+  assert at_150.size == (1290, 832)
+  assert at_300.size == (2580, 1665)
+
+
+def test_load_time_handwriting_requests_share_one_bifrost_slot(monkeypatch):
+  import threading
+  import time
+
+  from grading_web_ui.web_api.services import exam_processor as module
+
+  active = {"now": 0, "peak": 0}
+  lock = threading.Lock()
+
+  class FakeBifrost:
+    def query_ai(self, *args, **kwargs):
+      with lock:
+        active["now"] += 1
+        active["peak"] = max(active["peak"], active["now"])
+      time.sleep(0.05)
+      with lock:
+        active["now"] -= 1
+      return ('{"is_blank": true, "is_relevant": true, "text": "[blank]"}',
+              {"model": "m"})
+
+  monkeypatch.setattr(module.ai_helper, "AI_Helper__Bifrost", FakeBifrost)
+  monkeypatch.setattr(module, "get_default_model", lambda user_id: {"model_id": "m"})
+  monkeypatch.setattr(module, "get_transcription_additional_instructions",
+                      lambda user_id: {"text": ""})
+  processors = [ExamProcessor(handwriting_analysis_enabled=True,
+                              handwriting_user_id=1) for _ in range(3)]
+
+  threads = [threading.Thread(target=p._analyze_handwriting_crop, args=("x",))
+             for p in processors for _ in range(3)]
+  for thread in threads:
+    thread.start()
+  for thread in threads:
+    thread.join()
+
+  assert module.HANDWRITING_LOAD_CONCURRENCY == 1
+  assert active["peak"] == 1
