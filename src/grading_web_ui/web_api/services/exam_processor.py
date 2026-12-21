@@ -17,7 +17,11 @@ import time
 import fitz  # PyMuPDF
 import fuzzywuzzy.fuzz
 import concurrent.futures
+import io
 import json
+
+import numpy as np
+from PIL import Image
 
 from grading_web_ui import ai_helper
 
@@ -117,6 +121,34 @@ def _apply_handwriting(problem, handwriting: Optional[dict]) -> None:
     problem.transcription_model = handwriting["model"]
     problem.transcription_is_blank = handwriting["is_blank"]
     problem.transcription_is_relevant = handwriting["is_relevant"]
+
+
+# extract_name's answer when the box holds no name (as opposed to "" when the
+# model could not be reached). Callers must not store it as a name.
+NO_NAME_WRITTEN = "\x00no-name"
+
+# Fraction of dark pixels below which a name box is treated as empty.
+NAME_BOX_MIN_INK = 0.001
+
+
+def name_box_is_empty(image_base64: str) -> bool:
+  """True when a name-box image has essentially no ink in it.
+
+  Border lines of the printed box would count as ink, so the outer 8% on
+  each side is ignored.
+  """
+  if not image_base64:
+    return True
+  try:
+    image = Image.open(io.BytesIO(base64.b64decode(image_base64))).convert("L")
+  except Exception:
+    return False
+  width, height = image.size
+  inset_x, inset_y = int(width * 0.08), int(height * 0.08)
+  if width - 2 * inset_x < 4 or height - 2 * inset_y < 4:
+    return False
+  pixels = np.asarray(image.crop((inset_x, inset_y, width - inset_x, height - inset_y)))
+  return float((pixels < 128).mean()) < NAME_BOX_MIN_INK
 
 
 class ExamProcessor:
@@ -340,6 +372,8 @@ class ExamProcessor:
             pdf_path,
             student_names=[s["name"] for s in unmatched_students]
           )
+          if approximate_name == NO_NAME_WRITTEN:
+            approximate_name = ""
         log.info(f"  Extracted name: {approximate_name}")
       
         # Find suggested match
@@ -542,19 +576,30 @@ class ExamProcessor:
     # First extract the name image (always do this)
     name_image_base64 = self.extract_name_image(pdf_path)
 
+    # A name box with essentially no ink has no name to read; asking anyway
+    # invites the model to pick one of the listed names.
+    if name_box_is_empty(name_image_base64):
+      log.info("Name box in %s is empty; skipping AI name read", pdf_path.name)
+      return NO_NAME_WRITTEN, name_image_base64
+
     # Then try AI name extraction (may fail if AI service unavailable)
     try:
-      query = "What name is written in this picture? Please respond with only the name."
+      query = ("What name is written in this picture? Please respond with only "
+               "the name. If no name is written (the box is empty or only has "
+               "stray marks), respond with exactly NONE.")
       if student_names:
-        query += "\n\nPossible names (use as guide):\n - " + "\n - ".join(
-          sorted(student_names))
+        query += ("\n\nPossible names (use as guide; only choose one if it is "
+                  "actually written):\n - " + "\n - ".join(sorted(student_names)))
 
       response, _ = self.ai_helper_class().query_ai(
         query,
         attachments=[("png", name_image_base64)],
         candidate_models=[self.name_model.model_id]
       )
-      return response.strip(), name_image_base64
+      name = response.strip().strip('"').strip()
+      if name.upper().rstrip(".") in ("NONE", "NO NAME", "N/A", "BLANK", "[BLANK]"):
+        return NO_NAME_WRITTEN, name_image_base64
+      return name, name_image_base64
     except Exception as e:
       log.warning(
         f"AI name extraction failed (falling back to image only): {e}")

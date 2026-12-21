@@ -34,6 +34,11 @@ def _env_int(name: str, default: int) -> int:
 
 NAME_READ_CONCURRENCY = _env_int("NAME_READ_CONCURRENCY", 6)
 
+# read_name returns this when there is no name to read (empty box, or the
+# model said no name is written). Such exams skip the second round, where a
+# short candidate list would otherwise tempt the model to pick a name.
+from .exam_processor import NO_NAME_WRITTEN as NO_NAME  # noqa: E402
+
 ReadName = Callable[[int, Optional[List[str]]], str]
 
 
@@ -99,11 +104,16 @@ def suggest_matches(exam_count: int, students: List[dict], read_name: ReadName,
   roster = [s["name"] for s in students]
   done = {"count": 0}
 
+  no_name = set()
+
   def read(index: int, candidates: Optional[List[str]]) -> Tuple[int, str]:
     try:
       name = read_name(index, candidates) or ""
     except Exception as error:
       log.warning("Name read failed for exam %s: %s", index, error)
+      name = ""
+    if name == NO_NAME:
+      no_name.add(index)
       name = ""
     return index, name.strip()
 
@@ -135,7 +145,8 @@ def suggest_matches(exam_count: int, students: List[dict], read_name: ReadName,
 
     taken = {student["user_id"] for student, _ in first.values()}
     remaining_students = [s for s in students if s["user_id"] not in taken]
-    leftover = [i for i, r in results.items() if r["student"] is None]
+    leftover = [i for i, r in results.items()
+                if r["student"] is None and i not in no_name]
     if not leftover or not remaining_students:
       return results
 

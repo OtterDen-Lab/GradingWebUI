@@ -38,7 +38,8 @@ import threading
 from ..services.scan_layout import (
   qr_regions_by_question, question_layouts, layout_split_plan,
   has_scan_layout, regenerate_scan_layout)
-from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD
+from ..services.exam_processor import (
+  ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD, name_box_is_empty)
 from ..services.qr_scanner import QRScanner
 from ..services import name_matching, stage_timing
 from lms_interface.canvas_interface import CanvasInterface
@@ -1545,6 +1546,8 @@ async def process_exam_names(
     suggestions = {}
     if not mock_roster and ai_name_extraction:
       def read_name(index, candidates):
+        if name_box_is_empty(name_images[index]):
+          return name_matching.NO_NAME
         name, _ = processor.extract_name(file_paths[index], student_names=candidates)
         return name
 

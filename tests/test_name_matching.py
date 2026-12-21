@@ -87,3 +87,59 @@ def test_failed_reads_do_not_break_matching():
   results = suggest_matches(2, ROSTER, read_name)
   assert results[0]["student"] is None or results[0]["confidence"] == "low"
   assert results[1]["student"]["user_id"] == 2
+
+
+def test_exams_with_no_written_name_skip_the_second_round():
+  calls = []
+
+  def read_name(index, candidates):
+    calls.append((index, len(candidates or ())))
+    if index == 0:
+      return "Ada Lovelace"
+    return name_matching.NO_NAME  # empty name box
+
+  results = suggest_matches(2, ROSTER, read_name)
+  assert results[1]["student"] is None and results[1]["name"] == ""
+  # Exam 1 was read once (full roster) and never offered the short list.
+  assert [c for c in calls if c[0] == 1] == [(1, len(ROSTER))]
+
+
+def test_name_box_is_empty_detects_blank_and_written_boxes():
+  import base64
+  import io
+  from PIL import Image, ImageDraw
+  from grading_web_ui.web_api.services.exam_processor import name_box_is_empty
+
+  def encode(image):
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+  blank = Image.new("RGB", (400, 80), "white")
+  ImageDraw.Draw(blank).rectangle((0, 0, 399, 79), outline="black", width=2)
+  assert name_box_is_empty(encode(blank))
+
+  written = blank.copy()
+  ImageDraw.Draw(written).line((60, 50, 300, 35), fill="black", width=3)
+  ImageDraw.Draw(written).line((80, 30, 120, 60), fill="black", width=3)
+  assert not name_box_is_empty(encode(written))
+
+
+def test_extract_name_maps_none_reply_to_no_name(monkeypatch, tmp_path):
+  import fitz
+  from grading_web_ui.web_api.services import exam_processor as module
+
+  path = tmp_path / "exam.pdf"
+  document = fitz.open()
+  page = document.new_page()
+  page.insert_text((60, 60), "Some Student Name", fontsize=24)
+  document.save(path)
+
+  class FakeAI:
+    def query_ai(self, *args, **kwargs):
+      return "NONE", {}
+
+  processor = module.ExamProcessor()
+  processor.ai_helper_class = FakeAI
+  monkeypatch.setattr(module, "name_box_is_empty", lambda image: False)
+  assert processor.extract_name(path)[0] == module.NO_NAME_WRITTEN
