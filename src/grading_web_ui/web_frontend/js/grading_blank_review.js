@@ -33,7 +33,7 @@ function renderBlankReviewGrid() {
     const columns = document.createElement('div');
     columns.className = 'blank-review-columns';
     blankReviewGrid.append(columns);
-    for (const item of blankReviewItems) {
+    blankReviewItems.forEach((item, index) => {
         const tile = document.createElement('button');
         tile.type = 'button';
         tile.className = 'blank-review-tile';
@@ -46,10 +46,13 @@ function renderBlankReviewGrid() {
         const label = document.createElement('span');
         label.className = 'blank-review-label';
         label.textContent = 'Blank';
-        tile.append(img, label);
+        const number = document.createElement('span');
+        number.className = 'blank-review-index';
+        number.textContent = String(index + 1);
+        tile.append(img, number, label);
         tile.addEventListener('click', () => toggleBlankReviewTile(item, tile));
         columns.append(tile);
-    }
+    });
     updateBlankReviewSummary();
 }
 
