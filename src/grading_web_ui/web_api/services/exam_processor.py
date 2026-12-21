@@ -45,9 +45,9 @@ def _env_int(name: str, default: int) -> int:
 # Process-wide cap on load-time handwriting requests to Bifrost. Splitting can
 # produce regions far faster than the model answers, so without a shared cap an
 # upload keeps Bifrost saturated (and starves interactive requests).
-# Two keeps the per-exam handwriting pool busy while leaving model capacity
-# for graders clicking "Decipher" during an upload.
-HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 2)
+# Four of the model server's eight slots: an upload keeps it busy while the
+# rest stays free for graders clicking "Decipher" or running "Analyze All".
+HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 4)
 _HANDWRITING_LOAD_SLOTS = threading.BoundedSemaphore(HANDWRITING_LOAD_CONCURRENCY)
 
 
@@ -715,7 +715,10 @@ class ExamProcessor:
       # QR decode slots, so a few threads are enough; more only adds large
       # renders held in memory at the same time.
       max_workers = min(4, os.cpu_count() or 1)
-      with concurrent.futures.ThreadPoolExecutor(max_workers=2) as handwriting_executor:
+      # Sized to the shared cap so one upload can use all of its slots; the
+      # requests only wait on the model server, so idle threads are cheap.
+      with concurrent.futures.ThreadPoolExecutor(
+          max_workers=HANDWRITING_LOAD_CONCURRENCY) as handwriting_executor:
        def scan_with_handwriting(region):
         problem_num = region[0]
         local_doc = fitz.open(str(pdf_path))
