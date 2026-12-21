@@ -1945,6 +1945,12 @@ async def process_exam_splits(
 
     stage_timing.finish_run(split_run)
     session_repo.update_status(session_id, SessionStatus.READY)
+    if _parse_bool_value(
+        session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True):
+      # Re-read non-blank answers in the background (question 1 first) to
+      # flag transcriptions the model may have invented.
+      from ..routes.problems import start_read_check
+      start_read_check(session_id, session_data.get("canvas_credential_user_id"))
     await sse.send_event(
       stream_id, "complete", {
         "total": len(file_paths_to_process),

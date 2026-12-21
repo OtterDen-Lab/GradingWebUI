@@ -38,7 +38,7 @@ from ..services.model_settings import (
   get_default_model,
 )
 from ..services import model_latency
-from ..services import stage_timing
+from ..services import read_check, stage_timing
 
 from grading_web_ui import ai_helper
 
@@ -1599,6 +1599,34 @@ def _batch_decipher_handwriting(job_id: str, problem_ids: list[int], model: str,
     job["estimated_remaining_seconds"] = 0
 
 
+def _second_read_handwriting(problem_id: int, user_id: int) -> tuple[str, bool]:
+  """Independent, sampled re-read of one response for the consistency check."""
+  problem = ProblemRepository().get_by_id(problem_id)
+  if not problem:
+    raise ValueError(f"Problem {problem_id} not found")
+  image_base64 = get_problem_image_data(problem, SubmissionRepository())
+  query = BUILT_IN_TRANSCRIPTION_INSTRUCTIONS
+  additional_instructions = get_transcription_additional_instructions(user_id)["text"]
+  if additional_instructions:
+    query += f"\n\nAdditional transcription instructions:\n{additional_instructions}"
+  selection = get_default_model(user_id)
+  response, _ = ai_helper.AI_Helper__Bifrost().query_ai(
+    query, attachments=[("png", image_base64)],
+    candidate_models=[selection["model_id"]],
+    max_response_tokens=_HANDWRITING_MAX_RESPONSE_TOKENS, json_output=True,
+    temperature=read_check.READ_CHECK_TEMPERATURE)
+  transcription, is_blank, _, _ = _parse_handwriting_analysis(response)
+  return transcription, is_blank
+
+
+def start_read_check(session_id: int, user_id: Optional[int]) -> bool:
+  """Start the background second-read check for a session, if possible."""
+  if user_id is None:
+    return False
+  return read_check.start_session_check(
+    session_id, lambda problem_id: _second_read_handwriting(problem_id, int(user_id)))
+
+
 def _create_handwriting_job(session_id: int, problem_number: int,
                             problem_ids: list[int], model: str) -> str:
   """Create an in-memory handwriting job record shared by initial runs/retries."""
@@ -1719,19 +1747,36 @@ async def list_suspected_blanks(
   problem_number: int,
   current_user: dict = Depends(require_session_access())
 ):
-  """List ungraded responses the handwriting analysis judged blank."""
-  problems = ProblemRepository().get_ungraded_ai_blank(session_id, problem_number)
-  return {
-    "problems": [
-      {
+  """Ungraded responses that may be blank.
+
+  Either the handwriting analysis judged them blank ("ai_blank"), or two
+  independent reads disagreed ("inconsistent_read"), a sign the model may
+  have invented text for an empty box.
+  """
+  repo = ProblemRepository()
+  entries = []
+  for reason, problems in (
+      ("ai_blank", repo.get_ungraded_ai_blank(session_id, problem_number)),
+      ("inconsistent_read",
+       repo.get_ungraded_inconsistent_reads(session_id, problem_number))):
+    for problem in problems:
+      entries.append({
         "id": problem.id,
         "submission_id": problem.submission_id,
         "transcription": problem.transcription,
+        "second_read": problem.read_check_text,
+        "reason": reason,
         "transcription_is_effectively_blank":
           problem.transcription_is_effectively_blank,
-      }
-      for problem in problems
-    ]
+      })
+  progress = repo.read_check_progress(session_id)
+  return {
+    "problems": entries,
+    "read_check": {
+      "running": read_check.is_running(session_id),
+      "pending": progress.get("pending", 0),
+      "checked": sum(n for status, n in progress.items() if status != "pending"),
+    },
   }
 
 
@@ -1768,10 +1813,15 @@ async def review_suspected_blanks(
   return to the normal grading queue.
   """
   problem_repo = ProblemRepository()
-  eligible = {
+  ai_blank = {
     problem.id for problem in problem_repo.get_ungraded_ai_blank(
       session_id, problem_number)
   }
+  inconsistent = {
+    problem.id for problem in problem_repo.get_ungraded_inconsistent_reads(
+      session_id, problem_number)
+  }
+  eligible = ai_blank | inconsistent
   blank_ids = sorted(set(review.blank_problem_ids) & eligible)
   not_blank_ids = sorted(
     (set(review.not_blank_problem_ids) & eligible) - set(blank_ids))
@@ -1780,7 +1830,10 @@ async def review_suspected_blanks(
   triage_repo = SubjectiveTriageRepository()
   for problem_id in blank_ids:
     triage_repo.clear(problem_id)
-  cleared = problem_repo.clear_ai_blank_flag(not_blank_ids)
+  cleared = problem_repo.clear_ai_blank_flag(
+    [problem_id for problem_id in not_blank_ids if problem_id in ai_blank])
+  cleared += problem_repo.mark_reads_reviewed(
+    [problem_id for problem_id in not_blank_ids if problem_id in inconsistent])
   return {
     "marked_blank": marked,
     "marked_not_blank": cleared,

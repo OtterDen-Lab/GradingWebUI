@@ -51,6 +51,7 @@ class AI_Helper__Bifrost:
                max_response_tokens: int = DEFAULT_MAX_TOKENS,
                candidate_models: Optional[List[str]] = None,
                json_output: bool = False,
+               temperature: Optional[float] = None,
                **_kwargs) -> Tuple[str, Dict]:
     model = next((value.strip() for value in (candidate_models or []) if value.strip()),
                  get_default_model())
@@ -70,6 +71,8 @@ class AI_Helper__Bifrost:
     }
     if json_output:
       payload["response_format"] = {"type": "json_object"}
+    if temperature is not None:
+      payload["temperature"] = temperature
     response = requests.post(self._url("chat/completions"), headers=self._headers(),
                              json=payload, timeout=300)
     response.raise_for_status()

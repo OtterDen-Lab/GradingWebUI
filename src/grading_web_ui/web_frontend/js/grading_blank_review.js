@@ -1,5 +1,6 @@
-// Bulk review of responses the handwriting analysis judged blank. Every tile
-// starts as "blank"; the grader flips the few that actually have work.
+// Bulk review of responses that may be blank. Tiles the handwriting analysis
+// judged blank start as "blank"; tiles whose two independent reads disagreed
+// (possible invented transcription) start as "not blank" and show both reads.
 
 const confirmBlanksBtn = document.getElementById('confirm-blanks-btn');
 const blankReviewDialog = document.getElementById('blank-review-dialog');
@@ -11,12 +12,22 @@ const blankReviewApply = document.getElementById('blank-review-apply');
 let blankReviewItems = [];
 let blankReviewContext = null;
 
+let blankReviewCheckStatus = null;
+
 function updateBlankReviewSummary() {
     const notBlank = blankReviewItems.filter((item) => item.notBlank).length;
     const blank = blankReviewItems.length - notBlank;
-    blankReviewSummary.textContent = blankReviewItems.length
-        ? `${blankReviewItems.length} suspected blank: ${blank} will be graded blank (0 points), ${notBlank} sent back for grading.`
-        : 'No ungraded responses are currently marked blank by handwriting analysis.';
+    const disagreed = blankReviewItems.filter((item) => item.reason === 'inconsistent_read').length;
+    let text = blankReviewItems.length
+        ? `${blankReviewItems.length} to review` +
+          (disagreed ? ` (${disagreed} where two reads disagreed)` : '') +
+          `: ${blank} will be graded blank (0 points), ${notBlank} sent back for grading.`
+        : 'No ungraded responses are currently flagged as possibly blank.';
+    if (blankReviewCheckStatus && blankReviewCheckStatus.pending > 0) {
+        text += ` Second-read check: ${blankReviewCheckStatus.pending} response(s) still to check` +
+            (blankReviewCheckStatus.running ? ' (running).' : ' (not running).');
+    }
+    blankReviewSummary.textContent = text;
     blankReviewApply.disabled = blankReviewItems.length === 0;
 }
 
@@ -37,7 +48,10 @@ function renderBlankReviewGrid() {
         const tile = document.createElement('button');
         tile.type = 'button';
         tile.className = 'blank-review-tile';
-        tile.setAttribute('aria-pressed', 'false');
+        const disagreed = item.reason === 'inconsistent_read';
+        if (disagreed) tile.classList.add('reads-disagree');
+        tile.classList.toggle('not-blank', item.notBlank);
+        tile.setAttribute('aria-pressed', String(item.notBlank));
         if (item.transcription) tile.title = item.transcription;
         const img = document.createElement('img');
         img.loading = 'lazy';
@@ -45,11 +59,24 @@ function renderBlankReviewGrid() {
         img.src = `${API_BASE}/problems/${item.id}/image.png`;
         const label = document.createElement('span');
         label.className = 'blank-review-label';
-        label.textContent = 'Blank';
+        label.textContent = item.notBlank ? 'Not blank' : 'Blank';
         const number = document.createElement('span');
         number.className = 'blank-review-index';
         number.textContent = String(index + 1);
         tile.append(img, number, label);
+        if (disagreed) {
+            const badge = document.createElement('span');
+            badge.className = 'blank-review-reason';
+            badge.textContent = 'Reads disagree';
+            const reads = document.createElement('div');
+            reads.className = 'blank-review-reads';
+            const first = document.createElement('div');
+            first.textContent = `Read 1: ${item.transcription || '—'}`;
+            const second = document.createElement('div');
+            second.textContent = `Read 2: ${item.second_read || '(blank)'}`;
+            reads.append(first, second);
+            tile.append(badge, reads);
+        }
         tile.addEventListener('click', () => toggleBlankReviewTile(item, tile));
         columns.append(tile);
     });
@@ -76,7 +103,13 @@ async function openBlankReviewDialog() {
             `${API_BASE}/problems/session/${sessionId}/${problemNumber}/suspected-blanks`);
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.detail || 'Unable to load suspected blanks');
-        blankReviewItems = payload.problems.map((problem) => ({ ...problem, notBlank: false }));
+        blankReviewCheckStatus = payload.read_check || null;
+        blankReviewItems = payload.problems.map((problem) => ({
+            ...problem,
+            // A disagreement is only a hint; keep the work unless the grader
+            // sees an empty box.
+            notBlank: problem.reason === 'inconsistent_read',
+        }));
         renderBlankReviewGrid();
     } catch (error) {
         console.error('Failed to load suspected blanks:', error);

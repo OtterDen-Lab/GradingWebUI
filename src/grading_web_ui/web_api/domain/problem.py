@@ -36,6 +36,9 @@ class Problem:
     transcription_is_blank: Blank judgment returned by the transcription model
     transcription_is_effectively_blank: Doodle/minimal-content judgment
     transcription_is_relevant: Relevance judgment against the printed question
+    read_check_status: Second-read check (None, consistent, inconsistent,
+      reviewed, error)
+    read_check_text: Transcription from the second read
   """
   id: int
   session_id: int
@@ -59,6 +62,8 @@ class Problem:
   transcription_is_blank: Optional[bool] = None
   transcription_is_effectively_blank: Optional[bool] = None
   transcription_is_relevant: Optional[bool] = None
+  read_check_status: Optional[str] = None
+  read_check_text: Optional[str] = None
 
   # Business logic methods
 

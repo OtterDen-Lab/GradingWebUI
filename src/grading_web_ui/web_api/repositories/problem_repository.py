@@ -73,7 +73,11 @@ class ProblemRepository(BaseRepository[Problem]):
       transcription_is_relevant=(
         bool(row["transcription_is_relevant"])
         if row["transcription_is_relevant"] is not None else None
-      )
+      ),
+      read_check_status=(row["read_check_status"]
+                         if "read_check_status" in row.keys() else None),
+      read_check_text=(row["read_check_text"]
+                       if "read_check_text" in row.keys() else None),
     )
 
   def _canvas_user_filter_clause(self,
@@ -671,6 +675,77 @@ class ProblemRepository(BaseRepository[Problem]):
         (session_id, problem_number)
       )
 
+  def get_read_check_candidates(self, session_id: int, limit: int = 50) -> List[Dict]:
+    """Non-blank first reads not yet checked with a second read.
+
+    Ordered by question then id, so the question being graded first gets
+    checked first. Returns id, problem_number and transcription only.
+    """
+    with self._get_connection() as conn:
+      cursor = conn.cursor()
+      cursor.execute("""
+        SELECT id, problem_number, transcription FROM problems
+        WHERE session_id = ? AND read_check_status IS NULL
+          AND transcription IS NOT NULL AND TRIM(transcription) != ''
+          AND transcription_is_blank = 0
+        ORDER BY problem_number, id
+        LIMIT ?
+      """, (session_id, limit))
+      return [dict(row) for row in cursor.fetchall()]
+
+  def record_read_check(self, problem_id: int, status: str,
+                        second_text: Optional[str],
+                        similarity: Optional[float]) -> None:
+    """Store a second-read result ('consistent', 'inconsistent', 'error')."""
+    with self._get_connection() as conn:
+      conn.execute("""
+        UPDATE problems
+        SET read_check_status = ?, read_check_text = ?, read_check_similarity = ?
+        WHERE id = ?
+      """, (status, second_text, similarity, problem_id))
+
+  def get_ungraded_inconsistent_reads(self, session_id: int,
+                                      problem_number: int) -> List[Problem]:
+    """Ungraded responses whose two reads disagreed (possible hallucination)."""
+    with self._get_connection() as conn:
+      return self._execute_and_fetch_all(
+        conn,
+        """
+        SELECT * FROM problems
+        WHERE session_id = ? AND problem_number = ? AND graded = 0
+          AND read_check_status = 'inconsistent'
+          AND (transcription_is_blank IS NULL OR transcription_is_blank = 0)
+        ORDER BY id
+        """,
+        (session_id, problem_number)
+      )
+
+  def mark_reads_reviewed(self, problem_ids: List[int]) -> int:
+    """A grader looked at these inconsistent reads and kept them."""
+    if not problem_ids:
+      return 0
+    placeholders = ",".join("?" for _ in problem_ids)
+    with self._get_connection() as conn:
+      cursor = conn.cursor()
+      cursor.execute(f"""
+        UPDATE problems SET read_check_status = 'reviewed'
+        WHERE id IN ({placeholders}) AND read_check_status = 'inconsistent'
+      """, tuple(problem_ids))
+      return cursor.rowcount
+
+  def read_check_progress(self, session_id: int) -> Dict[str, int]:
+    """Counts of second-read states for a session's non-blank responses."""
+    with self._get_connection() as conn:
+      cursor = conn.cursor()
+      cursor.execute("""
+        SELECT COALESCE(read_check_status, 'pending') AS status, COUNT(*) AS n
+        FROM problems
+        WHERE session_id = ? AND transcription_is_blank = 0
+          AND transcription IS NOT NULL AND TRIM(transcription) != ''
+        GROUP BY 1
+      """, (session_id,))
+      return {row["status"]: row["n"] for row in cursor.fetchall()}
+
   def clear_ai_blank_flag(self, problem_ids: List[int]) -> int:
     """Override an AI blank judgment so the response is graded normally."""
     if not problem_ids:
@@ -761,7 +836,9 @@ class ProblemRepository(BaseRepository[Problem]):
         UPDATE problems
         SET transcription = ?, transcription_model = ?,
             transcription_is_blank = ?, transcription_is_effectively_blank = ?,
-            transcription_is_relevant = ?, transcription_cached_at = CURRENT_TIMESTAMP
+            transcription_is_relevant = ?, transcription_cached_at = CURRENT_TIMESTAMP,
+            read_check_status = NULL, read_check_text = NULL,
+            read_check_similarity = NULL
         WHERE id = ?
       """, (transcription, model, 1 if is_blank else 0,
             None if is_effectively_blank is None else int(is_effectively_blank),

@@ -3101,6 +3101,45 @@ def test_suspected_blank_review_flow(client, monkeypatch):
     f"/api/problems/session/{session_id}/1/suspected-blanks").json()["problems"] == []
 
 
+def test_inconsistent_reads_join_blank_review(client):
+  """Responses whose two reads disagreed are listed with both reads; keeping
+  them marks them reviewed, confirming them grades them blank."""
+  session_id = create_test_session(client, "Read Check Review")
+  ids = []
+  for index in range(1, 4):
+    _, problem_id = seed_submission_with_problem(
+      session_id, document_id=index, student_name=f"Student {index}")
+    ids.append(problem_id)
+  with get_db_connection() as conn:
+    for problem_id in ids:
+      conn.execute(
+        "UPDATE problems SET transcription = 'x = 4', transcription_is_blank = 0, "
+        "read_check_status = 'inconsistent', read_check_text = 'the mitochondria' "
+        "WHERE id = ?", (problem_id,))
+    conn.execute("UPDATE problems SET read_check_status = 'consistent' WHERE id = ?",
+                 (ids[2],))
+
+  listed = client.get(f"/api/problems/session/{session_id}/1/suspected-blanks").json()
+  flagged = {p["id"]: p for p in listed["problems"]}
+  assert set(flagged) == {ids[0], ids[1]}
+  assert flagged[ids[0]]["reason"] == "inconsistent_read"
+  assert flagged[ids[0]]["second_read"] == "the mitochondria"
+  assert listed["read_check"]["pending"] == 0
+
+  result = client.post(
+    f"/api/problems/session/{session_id}/1/suspected-blanks/review",
+    json={"blank_problem_ids": [ids[0]], "not_blank_problem_ids": [ids[1]]})
+  assert result.json() == {"marked_blank": 1, "marked_not_blank": 1, "skipped": 0}
+  with get_db_connection() as conn:
+    rows = {row["id"]: row for row in conn.execute(
+      "SELECT id, graded, is_blank, read_check_status FROM problems WHERE session_id = ?",
+      (session_id,))}
+  assert rows[ids[0]]["graded"] == 1 and rows[ids[0]]["is_blank"] == 1
+  assert rows[ids[1]]["graded"] == 0 and rows[ids[1]]["read_check_status"] == "reviewed"
+  assert client.get(
+    f"/api/problems/session/{session_id}/1/suspected-blanks").json()["problems"] == []
+
+
 def test_upload_timings_endpoint_lists_recent_runs(client):
   from grading_web_ui.web_api.services import stage_timing
 
