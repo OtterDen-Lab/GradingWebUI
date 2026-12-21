@@ -353,3 +353,30 @@ def test_layout_split_plan_breaks_only_where_a_question_starts_a_page():
   plan = layout_split_plan(layouts)
   assert plan["page_breaks"] == {0: False, 1: True}
   assert plan["splits"] == {0: [0.09, 0.4], 2: [0.5]}
+  assert plan["known_pages"] == [0, 1, 2]
+
+
+def test_layout_split_plan_keeps_extra_pages_open_with_a_legacy_question():
+  """One legacy-spaced question must not throw away the rest of the layout."""
+  from grading_web_ui.web_api.services.scan_layout import layout_split_plan
+
+  def region(page, top, bottom):
+    return {"page": page, "left": 0.07, "top": top, "right": 0.93, "bottom": bottom}
+
+  layouts = {
+    1: {"regions": [region(1, 0.09, 0.95)], "qr_regions": []},
+    # Two-page question (extra_pages: 1) starting at the top of page 2.
+    2: {"regions": [region(2, 0.054, 0.95), region(3, 0.054, 0.95)], "qr_regions": []},
+    # Legacy spacing: no bounds, somewhere after page 3.
+    3: {"regions": [], "qr_regions": [{"page": 4, "left": 0.8, "top": 0.1,
+                                        "right": 0.9, "bottom": 0.2}]},
+  }
+  plan = layout_split_plan(layouts)
+  assert plan["known_pages"] == [0, 1, 2]
+  # Break before Q2 (first on page 2), never inside it (page 2 -> 3).
+  assert plan["page_breaks"] == {0: True, 1: False}
+  assert plan["splits"] == {0: [0.09]}
+  # The 3 -> 4 boundary is not decided, so the UI falls back to breaking.
+  assert 2 not in plan["page_breaks"]
+
+  assert layout_split_plan({1: {"regions": [], "qr_regions": []}}) is None

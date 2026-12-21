@@ -144,32 +144,45 @@ PAGE_START_FRACTION = 0.08
 def layout_split_plan(
     layouts: Dict[int, Dict[str, List[Dict[str, float]]]]
 ) -> Optional[Dict[str, Any]]:
-  """Split lines plus a break/no-break decision for every page boundary.
+  """Split lines and page-break decisions from the printed layout.
 
   Returns {"splits": {0-based page: [fractions]}, "page_breaks": {0-based
-  page: bool}} where page_breaks[p] says whether the boundary between page p
-  and p + 1 separates questions. A question that is first on its page starts
-  at that boundary (its in-page line is dropped); a question that continues
-  across a page keeps the boundary open. None without a complete layout.
-  """
-  splits = layout_split_fractions(layouts)
-  if not splits:
-    return None
-  starts = {}
-  for number in sorted(layouts):
-    first = min(layouts[number]["regions"], key=lambda r: (r["page"], r["top"]))
-    starts[number] = (int(first["page"]) - 1, first["top"])
-  last_page = max(int(region["page"]) - 1
-                  for entry in layouts.values() for region in entry["regions"])
+  page: bool}, "known_pages": [0-based pages]} or None when no question has
+  allocated bounds.
 
-  page_breaks = {page: False for page in range(last_page)}
-  for page, top in starts.values():
+  A page is "known" when an allocated question's region lies on it; its
+  split lines come from the layout. page_breaks[p] is decided for every
+  boundary whose next page is known: it breaks only when a question is first
+  on that page (and that question's in-page line is dropped in favour of the
+  boundary). Continuation pages (extra_pages) therefore never break.
+  Questions laid out with legacy spacing have no regions; their pages are
+  left out so the caller can fall back to line detection there.
+  """
+  allocated = {number: entry for number, entry in layouts.items() if entry["regions"]}
+  if not allocated:
+    return None
+
+  known_pages = sorted({int(region["page"]) - 1
+                        for entry in allocated.values() for region in entry["regions"]})
+  splits: Dict[int, set] = {}
+  starts = []
+  for number in sorted(allocated):
+    first = min(allocated[number]["regions"], key=lambda r: (r["page"], r["top"]))
+    page = int(first["page"]) - 1
+    starts.append((page, first["top"]))
+    splits.setdefault(page, set()).add(round(first["top"], 6))
+
+  page_breaks = {page - 1: False for page in known_pages if page > 0}
+  for page, top in starts:
     if page > 0 and top <= PAGE_START_FRACTION:
       page_breaks[page - 1] = True
-      splits[page] = [y for y in splits.get(page, []) if abs(y - round(top, 6)) > 1e-9]
-      if not splits[page]:
-        del splits[page]
-  return {"splits": splits, "page_breaks": page_breaks}
+      splits[page].discard(round(top, 6))
+
+  return {
+    "splits": {page: sorted(values) for page, values in splits.items() if values},
+    "page_breaks": page_breaks,
+    "known_pages": known_pages,
+  }
 
 
 def typst_available() -> bool:

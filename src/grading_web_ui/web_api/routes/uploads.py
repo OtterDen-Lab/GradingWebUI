@@ -1166,15 +1166,27 @@ async def prepare_alignment(
       )
     split_started = time.perf_counter()
     split_plan = layout_split_plan(question_layouts(layout_yaml))
+    suggested_page_breaks = None
     if split_plan:
-      log.info("Suggesting split points from the quiz scan layout: page breaks %s",
-               split_plan["page_breaks"])
+      log.info("Suggesting split points from the quiz scan layout: pages %s, page breaks %s",
+               split_plan["known_pages"], split_plan["page_breaks"])
       suggested_split_points = alignment_service.suggest_split_points_from_layout(
         split_plan["splits"], dimensions, transforms_by_file)
       suggested_page_breaks = {
         str(page): value for page, value in split_plan["page_breaks"].items()}
+      unknown_pages = set(composites) - set(split_plan["known_pages"])
+      if unknown_pages:
+        # Legacy-spaced questions have no printed bounds: detect lines there.
+        log.info("No layout bounds for pages %s; detecting split lines there",
+                 sorted(page + 1 for page in unknown_pages))
+        detected = alignment_service.suggest_split_points_from_composites(
+          {page: composites[page] for page in unknown_pages},
+          qr_positions_by_file=qr_positions,
+          transforms_by_file=transforms_by_file
+        )
+        for page, rows in detected.items():
+          suggested_split_points[page] = rows
     else:
-      suggested_page_breaks = None
       suggested_split_points = alignment_service.suggest_split_points_from_composites(
         composites,
         qr_positions_by_file=qr_positions,

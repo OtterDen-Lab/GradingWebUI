@@ -1879,9 +1879,11 @@ function showAlignmentInterface(composites, pageDimensions, numExams, suggestedS
     for (let i = 1; i < pageNumbers.length; i++) {
         const pageNum = pageNumbers[i];
         const previous = pageNumbers[i - 1];
-        const shouldBreak = suggestedPageBreaks
-            ? Boolean(suggestedPageBreaks[String(previous)])
-            : true;
+        // The layout decides boundaries it covers; any it does not mention
+        // (legacy-spaced questions, no layout at all) break as before.
+        const decided = suggestedPageBreaks
+            && Object.prototype.hasOwnProperty.call(suggestedPageBreaks, String(previous));
+        const shouldBreak = decided ? Boolean(suggestedPageBreaks[String(previous)]) : true;
         setAlignmentPageBreak(pageNum, shouldBreak);
     }
 
