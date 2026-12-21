@@ -60,7 +60,43 @@ def test_unanchored_and_outlier_exams_stay_with_the_pack(tmp_path):
   anchored = {boxes[n] for n in ("a", "b", "c", "d")}
   assert len(anchored) == 1
   assert max(xs) - min(xs) <= 8 and max(ys) - min(ys) <= 8
-  assert transforms[files["outlier"]][0]["anchor_y"] is None
+  assert transforms[files["a"]][0]["alignment_mode"] == "peer median"
 
   image = Image.open(io.BytesIO(base64.b64decode(composites[0])))
   assert np.asarray(image).min() == 0  # markers actually rendered
+
+
+def test_layout_mode_puts_every_readable_exam_on_the_printed_position(tmp_path):
+  """With a scan layout, exams align to printed QR spots, not to each other."""
+  shifts = {"a": (5, 5), "b": (9, 1), "c": (-4, 8), "missing": (3, 3)}
+  files = {name: _make_exam(tmp_path / f"{name}.pdf", *shift)
+           for name, shift in shifts.items()}
+  positions = {files[name]: _positions(*shift) for name, shift in shifts.items()}
+  positions[files["missing"]] = {}
+  # Printed QR at (300, 200)-(360, 260) px of a 1240x1755 page.
+  layout = {1: [{"page": 1, "left": 300 / 1240, "top": 200 / 1755,
+                 "right": 360 / 1240, "bottom": 260 / 1755}]}
+
+  service = ManualAlignmentService()
+  composites, dims, transforms = service.create_composite_images(
+    list(files.values()), qr_positions_by_file=positions, qr_layout=layout)
+
+  boxes = _marker_boxes(composites[0], {files[n]: s for n, s in shifts.items()},
+                        transforms)
+  assert len({boxes[n] for n in ("a", "b", "c")}) == 1
+  assert transforms[files["a"]][0]["alignment_mode"] == "layout"
+
+  # The printed y of the QR top maps onto where the aligned markers sit.
+  split = service.suggest_split_points_from_layout(
+    {0: [200 / 1755]}, dims, transforms)
+  assert split[0] == [boxes["a"][1]]
+
+
+def test_rotate_point_matches_pil_rotation():
+  from grading_web_ui.web_api.services.manual_alignment import _rotate_point
+  image = Image.new("L", (400, 600), 255)
+  image.paste(0, (298, 98, 303, 103))
+  rotated = np.asarray(image.rotate(5.0, expand=True, fillcolor=255))
+  ys, xs = np.where(rotated < 128)
+  x, y = _rotate_point(300, 100, 400, 600, 5.0)
+  assert abs(x - xs.mean()) < 1.5 and abs(y - ys.mean()) < 1.5

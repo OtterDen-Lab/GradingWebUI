@@ -273,3 +273,64 @@ def test_page_fraction_clip_matches_aligned_full_page_crop():
   center = dark_crop.mean(axis=0)
   assert abs(center[0] - crop.height / 2) < 8
   assert abs(center[1] - crop.width / 2) < 8
+
+
+def test_layout_split_fractions_use_question_tops():
+  from grading_web_ui.web_api.services.scan_layout import (
+    layout_split_fractions, question_layouts)
+  yaml_text = """
+questions:
+  - name: A
+    scan_layout:
+      version: 1
+      coordinates: page_fraction_top_left
+      placements:
+        - number: 1
+          regions: [{page: 1, left: 0.07, top: 0.09, right: 0.93, bottom: 0.37}]
+          qr_regions: [{page: 1, left: 0.8, top: 0.12, right: 0.9, bottom: 0.19}]
+        - number: 2
+          regions:
+            - {page: 2, left: 0.07, top: 0.05, right: 0.93, bottom: 0.9}
+            - {page: 3, left: 0.07, top: 0.05, right: 0.93, bottom: 0.95}
+          qr_regions: []
+"""
+  assert layout_split_fractions(question_layouts(yaml_text)) == {0: [0.09], 1: [0.05]}
+
+  legacy = yaml_text.replace(
+    "regions: [{page: 1, left: 0.07, top: 0.09, right: 0.93, bottom: 0.37}]",
+    "regions: []")
+  # A question without allocated bounds makes the plan unusable.
+  assert layout_split_fractions(question_layouts(legacy)) == {}
+
+
+def test_regenerate_scan_layout_fails_soft_without_typst(monkeypatch):
+  from grading_web_ui.web_api.services import scan_layout
+  monkeypatch.setattr(scan_layout.shutil, "which", lambda name: None)
+  assert scan_layout.regenerate_scan_layout("name: Quiz\nquestions: []\n") is None
+
+
+def test_session_layout_yaml_regenerates_once_and_caches(monkeypatch):
+  from grading_web_ui.web_api.routes import uploads
+
+  calls = []
+
+  def fake_regenerate(text):
+    calls.append(text)
+    return None
+
+  monkeypatch.setattr(uploads, "regenerate_scan_layout", fake_regenerate)
+  session_data = {uploads.QUIZ_YAML_TEXT_KEY: "name: Quiz\nquestions: []\n"}
+  assert uploads._session_layout_yaml(session_data) is None
+  assert uploads._session_layout_yaml(session_data) is None
+  assert len(calls) == 1  # a failed or missing Typst is not retried every time
+
+  with_layout = """
+questions:
+  - scan_layout:
+      placements:
+        - number: 1
+          qr_regions: [{page: 1, left: 0.8, top: 0.1, right: 0.9, bottom: 0.2}]
+"""
+  assert uploads._session_layout_yaml(
+    {uploads.QUIZ_YAML_TEXT_KEY: with_layout}) == with_layout
+  assert len(calls) == 1

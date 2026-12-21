@@ -373,16 +373,13 @@ class ProblemService:
     use_pct = region_start_pct is not None and region_end_pct is not None
 
     def transform_point(x: float, y: float) -> Tuple[float, float]:
-      cx, cy = base_width / 2.0, base_height / 2.0
       if rotation_deg:
+        # Same direction as image.rotate(rotation_deg, expand=True) above.
         theta = math.radians(rotation_deg)
-        dx = x - cx
-        dy = y - cy
-        x = (dx * math.cos(theta) - dy * math.sin(theta)) + cx
-        y = (dx * math.sin(theta) + dy * math.cos(theta)) + cy
-        cx2, cy2 = rotated_width / 2.0, rotated_height / 2.0
-        x += (cx2 - cx)
-        y += (cy2 - cy)
+        dx = x - base_width / 2.0
+        dy = y - base_height / 2.0
+        x = dx * math.cos(theta) + dy * math.sin(theta) + rotated_width / 2.0
+        y = -dx * math.sin(theta) + dy * math.cos(theta) + rotated_height / 2.0
 
       x += pad_left + offset_x
       y += pad_top + offset_y

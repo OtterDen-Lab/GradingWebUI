@@ -609,6 +609,9 @@ async def upload_quiz_yaml(
   metadata[QUIZ_YAML_IDS_KEY] = yaml_ids
   metadata[QUIZ_YAML_DOC_COUNT_KEY] = doc_count
   metadata[QUIZ_YAML_UPLOADED_AT_KEY] = datetime.now().isoformat(timespec="seconds")
+  # A Typst-regenerated layout belongs to the previous YAML.
+  metadata.pop("scan_layout_yaml_text", None)
+  metadata.pop("scan_layout_regeneration_attempted", None)
   session_repo.update_metadata(session_id, metadata)
 
   return {
@@ -638,6 +641,8 @@ async def delete_quiz_yaml(
     QUIZ_YAML_IDS_KEY,
     QUIZ_YAML_DOC_COUNT_KEY,
     QUIZ_YAML_UPLOADED_AT_KEY,
+    "scan_layout_yaml_text",
+    "scan_layout_regeneration_attempted",
   ):
     if key in metadata:
       removed = True

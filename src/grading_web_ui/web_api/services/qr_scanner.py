@@ -526,6 +526,78 @@ class QRScanner:
       log.error(f"Error scanning QR from PDF region: {e}", exc_info=True)
       return None
 
+  def fill_missing_positions_from_layout(
+      self, pdf_path: Path, positions: Dict[int, List[Dict]],
+      qr_layout: Dict[int, List[Dict[str, float]]],
+      dpi: int = 300, pad: float = 1.0) -> int:
+    """Decode QR codes the whole-page scan missed by reading their printed spots.
+
+    For each layout QR box not already found on its page, render a padded
+    crop of just that box and decode it with upscaling. Found codes are added
+    to ``positions`` (0-based page -> list) in the same 150 DPI page-pixel
+    coordinates scan_qr_positions_from_pdf uses. Returns how many were added.
+    """
+    if not self.available or not qr_layout:
+      return 0
+    try:
+      import fitz  # PyMuPDF
+    except Exception:
+      return 0
+
+    added = 0
+    try:
+      with fitz.open(str(pdf_path)) as doc:
+        for question_number, boxes in qr_layout.items():
+          for box in boxes:
+            page_index = int(box["page"]) - 1
+            if not 0 <= page_index < doc.page_count:
+              continue
+            found = positions.get(page_index, [])
+            if any(pos.get("question_number") == question_number for pos in found):
+              continue
+            page = doc[page_index]
+            margin = max(box["right"] - box["left"], box["bottom"] - box["top"]) * pad
+            clip = fitz.Rect(
+              (box["left"] - margin) * page.rect.width,
+              (box["top"] - margin) * page.rect.height,
+              (box["right"] + margin) * page.rect.width,
+              (box["bottom"] + margin) * page.rect.height) & page.rect
+            if clip.is_empty:
+              continue
+            pix = page.get_pixmap(dpi=dpi, clip=clip, alpha=False)
+            crop = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            del pix
+            result = None
+            for variant in self._preprocess_image_for_qr(crop):
+              result = self._scan_image_step_up(variant, dpi_steps=[150, 300, 600])
+              if result:
+                break
+            if not result:
+              continue
+            # Crop pixels at `dpi` -> 150 DPI page pixels.
+            to_page = 150.0 / dpi
+            origin_x = clip.x0 * 150.0 / 72.0
+            origin_y = clip.y0 * 150.0 / 72.0
+            for code in result["qr_codes"]:
+              if code.get("question_number") != question_number:
+                continue
+              rect = code["rect"]
+              scale = result["scale_to_base"] * to_page
+              positions.setdefault(page_index, []).append({
+                "question_number": question_number,
+                "max_points": code.get("max_points"),
+                "x": origin_x + rect.left * scale,
+                "y": origin_y + rect.top * scale,
+                "width": rect.width * scale,
+                "height": rect.height * scale,
+                "angle": code.get("angle", 0.0),
+              })
+              added += 1
+              break
+    except Exception as exc:
+      log.warning("Layout QR rescan failed for %s: %s", pdf_path.name, exc)
+    return added
+
   def scan_qr_positions_from_pdf(self, pdf_path: Path,
                                  dpi_steps: Optional[List[int]] = None,
                                  progress_callback: Optional[callable] = None,

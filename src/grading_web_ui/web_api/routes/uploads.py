@@ -34,7 +34,9 @@ import logging
 import asyncio
 import concurrent.futures
 import threading
-from ..services.scan_layout import qr_regions_by_question
+from ..services.scan_layout import (
+  qr_regions_by_question, question_layouts, layout_split_fractions,
+  has_scan_layout, regenerate_scan_layout)
 from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD
 from ..services.qr_scanner import QRScanner
 from lms_interface.canvas_interface import CanvasInterface
@@ -112,6 +114,34 @@ def _get_name_rect_from_session_data(
   if not session_data:
     return None
   return _sanitize_name_rect(session_data.get(NAME_RECT_KEY))
+
+
+SCAN_LAYOUT_YAML_KEY = "scan_layout_yaml_text"
+SCAN_LAYOUT_ATTEMPTED_KEY = "scan_layout_regeneration_attempted"
+
+
+def _session_layout_yaml(session_data: dict) -> Optional[str]:
+  """Quiz YAML carrying scan_layout, regenerating it with Typst once if needed.
+
+  Mutates session_data to cache the result (caller persists it). Returns
+  None when there is no YAML or the layout cannot be produced.
+  """
+  yaml_text = session_data.get(QUIZ_YAML_TEXT_KEY)
+  if not yaml_text:
+    return None
+  if has_scan_layout(yaml_text):
+    return yaml_text
+  cached = session_data.get(SCAN_LAYOUT_YAML_KEY)
+  if cached:
+    return cached
+  if session_data.get(SCAN_LAYOUT_ATTEMPTED_KEY):
+    return None
+  session_data[SCAN_LAYOUT_ATTEMPTED_KEY] = True
+  regenerated = regenerate_scan_layout(yaml_text)
+  if regenerated:
+    session_data[SCAN_LAYOUT_YAML_KEY] = regenerated
+    log.info("Regenerated quiz scan layout with Typst")
+  return regenerated
 
 
 def _session_requires_manual_name_box(session_data: Optional[dict]) -> bool:
@@ -580,7 +610,8 @@ async def upload_exams(
     if not uploaded_yaml:
       # Preserve existing quiz YAML when not replaced.
       for key in (QUIZ_YAML_TEXT_KEY, QUIZ_YAML_FILENAME_KEY, QUIZ_YAML_IDS_KEY,
-                  QUIZ_YAML_DOC_COUNT_KEY, QUIZ_YAML_UPLOADED_AT_KEY):
+                  QUIZ_YAML_DOC_COUNT_KEY, QUIZ_YAML_UPLOADED_AT_KEY,
+                  SCAN_LAYOUT_YAML_KEY, SCAN_LAYOUT_ATTEMPTED_KEY):
         if key in existing_data:
           session_data[key] = existing_data[key]
 
@@ -621,7 +652,8 @@ async def upload_exams(
     apply_uploaded_quiz_yaml_metadata(session_data, uploaded_yaml)
     if not uploaded_yaml:
       for key in (QUIZ_YAML_TEXT_KEY, QUIZ_YAML_FILENAME_KEY, QUIZ_YAML_IDS_KEY,
-                  QUIZ_YAML_DOC_COUNT_KEY, QUIZ_YAML_UPLOADED_AT_KEY):
+                  QUIZ_YAML_DOC_COUNT_KEY, QUIZ_YAML_UPLOADED_AT_KEY,
+                  SCAN_LAYOUT_YAML_KEY, SCAN_LAYOUT_ATTEMPTED_KEY):
         if key in existing_data:
           session_data[key] = existing_data[key]
     if NAME_RECT_KEY in existing_data:
@@ -1002,6 +1034,9 @@ async def prepare_alignment(
     )
 
   def build_alignment_assets():
+    send_progress("Reading quiz scan layout...", 0, 1)
+    layout_yaml = _session_layout_yaml(session_data)
+    layout_qr_boxes = qr_regions_by_question(layout_yaml)
     qr_positions = None
     total_qr_steps = 0
     max_pages = 0
@@ -1045,6 +1080,12 @@ async def prepare_alignment(
             progress_callback=page_progress,
             max_workers=per_file_workers
           )
+          if layout_qr_boxes:
+            added = qr_scanner.fill_missing_positions_from_layout(
+              pdf_path, positions, layout_qr_boxes)
+            if added:
+              log.info("Layout rescan found %d more QR code(s) in %s",
+                       added, pdf_path.name)
           return pdf_path, positions
 
         max_workers = min(4, total_files, os.cpu_count() or 1)
@@ -1080,13 +1121,20 @@ async def prepare_alignment(
     composites, dimensions, transforms_by_file = alignment_service.create_composite_images(
       file_paths,
       qr_positions_by_file=qr_positions,
-      progress_callback=composite_progress
+      progress_callback=composite_progress,
+      qr_layout=layout_qr_boxes
     )
-    suggested_split_points = alignment_service.suggest_split_points_from_composites(
-      composites,
-      qr_positions_by_file=qr_positions,
-      transforms_by_file=transforms_by_file
-    )
+    split_fractions = layout_split_fractions(question_layouts(layout_yaml))
+    if split_fractions:
+      log.info("Suggesting split points from the quiz scan layout")
+      suggested_split_points = alignment_service.suggest_split_points_from_layout(
+        split_fractions, dimensions, transforms_by_file)
+    else:
+      suggested_split_points = alignment_service.suggest_split_points_from_composites(
+        composites,
+        qr_positions_by_file=qr_positions,
+        transforms_by_file=transforms_by_file
+      )
     return composites, dimensions, transforms_by_file, suggested_split_points
 
   try:
@@ -1677,7 +1725,8 @@ async def process_exam_splits(
       handwriting_analysis_enabled=_parse_bool_value(
         session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True),
       handwriting_user_id=session_data.get("canvas_credential_user_id"),
-      qr_layout=qr_regions_by_question(session_data.get(QUIZ_YAML_TEXT_KEY))
+      qr_layout=qr_regions_by_question(
+        session_data.get(SCAN_LAYOUT_YAML_KEY) or session_data.get(QUIZ_YAML_TEXT_KEY))
     )
     if getattr(processor, "qr_layout", None):
       log.info("Using quiz scan layout for QR pre-scan (%d questions)",

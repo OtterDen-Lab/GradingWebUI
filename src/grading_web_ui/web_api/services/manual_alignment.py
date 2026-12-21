@@ -57,6 +57,87 @@ def _render_page_image(page, target_dimensions: Optional[tuple[int, int]]
   return img, pre_resize_width, pre_resize_height
 
 
+def _rotated_size(width: int, height: int, angle_deg: float) -> tuple[int, int]:
+  """Size PIL's rotate(angle, expand=True) produces for a width x height image."""
+  if not angle_deg:
+    return width, height
+  probe = Image.new("1", (width, height)).rotate(angle_deg, expand=True)
+  return probe.size
+
+
+def _rotate_point(x: float, y: float, width: int, height: int,
+                  angle_deg: float) -> tuple[float, float]:
+  """Where (x, y) lands after PIL's image.rotate(angle_deg, expand=True).
+
+  PIL rotates counter-clockwise on screen for positive angles (y points down).
+  """
+  if not angle_deg:
+    return x, y
+  rotated_w, rotated_h = _rotated_size(width, height, angle_deg)
+  theta = math.radians(angle_deg)
+  dx, dy = x - width / 2.0, y - height / 2.0
+  return (dx * math.cos(theta) + dy * math.sin(theta) + rotated_w / 2.0,
+          -dx * math.sin(theta) + dy * math.cos(theta) + rotated_h / 2.0)
+
+
+def _median(values: List[float]) -> float:
+  ordered = sorted(values)
+  middle = len(ordered) // 2
+  if len(ordered) % 2:
+    return ordered[middle]
+  return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def _plan_page_shifts(page_entries: List[Dict],
+                      layout_targets: Dict[int, tuple[float, float]]
+                      ) -> tuple[List[Optional[tuple[float, float]]], str]:
+  """Choose each exam's (dx, dy) shift for one page.
+
+  With layout targets, every decoded QR votes for target - observed and the
+  exam takes the median vote, so one readable code is enough and a misread
+  one is outvoted. Without layout, exams are registered to the median of
+  their peers using the QR codes they share. Shifts more than a QR width from
+  the consensus are treated as misreads and dropped (None = leave in place).
+  """
+  def exam_shift(entry, targets):
+    votes = [(targets[number][0] - x, targets[number][1] - y)
+             for number, (x, y) in entry["centers"].items() if number in targets]
+    if not votes:
+      return None
+    return (_median([v[0] for v in votes]), _median([v[1] for v in votes]))
+
+  if layout_targets:
+    mode = "layout"
+    shifts = [exam_shift(entry, layout_targets) for entry in page_entries]
+  else:
+    mode = "peer median"
+    numbers = set()
+    for entry in page_entries:
+      numbers.update(entry["centers"])
+    peer_targets = {}
+    for number in numbers:
+      points = [entry["centers"][number] for entry in page_entries
+                if number in entry["centers"]]
+      if len(points) >= 2:
+        peer_targets[number] = (_median([p[0] for p in points]),
+                                _median([p[1] for p in points]))
+    shifts = [exam_shift(entry, peer_targets) for entry in page_entries]
+
+  known = [shift for shift in shifts if shift is not None]
+  sizes = [entry["qr_size"] for entry in page_entries if entry["qr_size"]]
+  if known and sizes:
+    cap = max(sizes)
+    center = (_median([s[0] for s in known]), _median([s[1] for s in known]))
+    for index, shift in enumerate(shifts):
+      if shift and (abs(shift[0] - center[0]) > cap or abs(shift[1] - center[1]) > cap):
+        log.info("Alignment: ignoring outlier shift %s for %s (consensus %s, cap %.1f)",
+                 shift, page_entries[index]["pdf_path"].name, center, cap)
+        shifts[index] = None
+  if not any(shifts):
+    mode = "none"
+  return shifts, mode
+
+
 def _composite_workers(page_count: int) -> int:
   """Pages blended concurrently.
 
@@ -201,6 +282,41 @@ class ManualAlignmentService:
     return suggested
 
   @staticmethod
+  def suggest_split_points_from_layout(
+      split_fractions: Dict[int, List[float]],
+      dimensions: Dict[int, tuple[int, int]],
+      transforms_by_file: Dict[Path, Dict[int, Dict]]
+  ) -> Dict[int, List[int]]:
+    """Place the printed question tops on each composite page.
+
+    On pages aligned to the layout, every shifted exam was moved so its QR
+    codes sit on their printed positions; a printed y fraction therefore maps
+    to one composite row. Pages that could not use the layout fall back to
+    scaling the fraction by the composite height.
+    """
+    suggested: Dict[int, List[int]] = {}
+    for page_num, fractions in split_fractions.items():
+      if page_num not in dimensions:
+        continue
+      transform = None
+      for transforms in transforms_by_file.values():
+        candidate = transforms.get(page_num)
+        if candidate and candidate.get("alignment_mode") == "layout":
+          transform = candidate
+          break
+      rows = []
+      for fraction in fractions:
+        if transform:
+          pad_top = (transform["padded_height"] - transform["target_height"]) // 2
+          y = (fraction * transform["target_height"] + pad_top +
+               transform.get("canvas_origin_y", 0.0))
+        else:
+          y = fraction * dimensions[page_num][1]
+        rows.append(int(round(min(max(y, 0), dimensions[page_num][1]))))
+      suggested[page_num] = sorted(set(rows))
+    return suggested
+
+  @staticmethod
   def _map_point_to_composite(
       x: float,
       y: float,
@@ -216,22 +332,8 @@ class ManualAlignmentService:
       x *= target_width / source_width
       y *= target_height / source_height
 
-    rotation_deg = transform.get("rotation_deg", 0.0)
-    base_width = target_width
-    base_height = target_height
-    rotated_width = transform.get("rotated_width", base_width)
-    rotated_height = transform.get("rotated_height", base_height)
-
-    if rotation_deg:
-      cx, cy = base_width / 2.0, base_height / 2.0
-      theta = math.radians(rotation_deg)
-      dx = x - cx
-      dy = y - cy
-      x = (dx * math.cos(theta) - dy * math.sin(theta)) + cx
-      y = (dx * math.sin(theta) + dy * math.cos(theta)) + cy
-      cx2, cy2 = rotated_width / 2.0, rotated_height / 2.0
-      x += (cx2 - cx)
-      y += (cy2 - cy)
+    x, y = _rotate_point(x, y, int(target_width), int(target_height),
+                         transform.get("rotation_deg", 0.0) or 0.0)
 
     pad_left = transform.get("pad_left", 0)
     pad_top = transform.get("pad_top", 0)
@@ -316,7 +418,8 @@ class ManualAlignmentService:
       output_dir: Optional[Path] = None,
       alpha: float = 0.3,
       qr_positions_by_file: Optional[Dict[Path, Dict[int, List[Dict]]]] = None,
-      progress_callback: Optional[callable] = None
+      progress_callback: Optional[callable] = None,
+      qr_layout: Optional[Dict[int, List[Dict[str, float]]]] = None
   ) -> tuple[Dict[int, str], Dict[int, tuple[int, int]], Dict[Path, Dict[int, Dict]]]:
     """
         Create composite overlay images for each page number across all exams.
@@ -371,7 +474,7 @@ class ManualAlignmentService:
     def build(page_num: int):
       return page_num, self._build_page_composite(
         page_num, input_files, target_dimensions, qr_positions_by_file,
-        alpha, output_dir)
+        alpha, output_dir, qr_layout)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
       for page_num, result in executor.map(build, range(max_pages)):
@@ -390,16 +493,6 @@ class ManualAlignmentService:
     log.info(f"Created {len(composites)} composite images")
     return composites, dimensions, transforms_by_file
 
-  @staticmethod
-  def _median_anchor(page_entries: List[Dict]) -> Optional[tuple]:
-    """Component-wise median of the page's usable (y, x) anchors."""
-    anchors = [entry["anchor"] for entry in page_entries if entry["anchor"]]
-    if not anchors:
-      return None
-    ys = sorted(a[0] for a in anchors)
-    xs = sorted(a[1] for a in anchors)
-    return (ys[len(ys) // 2], xs[len(xs) // 2])
-
   def _build_page_composite(
       self,
       page_num: int,
@@ -407,7 +500,8 @@ class ManualAlignmentService:
       target_dimensions: Optional[tuple[int, int]],
       qr_positions_by_file: Optional[Dict[Path, Dict[int, List[Dict]]]],
       alpha: float,
-      output_dir: Optional[Path]
+      output_dir: Optional[Path],
+      qr_layout: Optional[Dict[int, List[Dict[str, float]]]] = None
   ) -> Optional[tuple[str, tuple[int, int], Dict[Path, Dict]]]:
     """Render, align and blend one page number across all exams.
 
@@ -416,184 +510,69 @@ class ManualAlignmentService:
     the composite, so several pages can be built concurrently.
     """
     page_transforms: Dict[Path, Dict] = {}
-    anchor_question = None
-    if qr_positions_by_file:
-      common_questions = None
-      for pdf_path in input_files:
-        page_positions = qr_positions_by_file.get(pdf_path, {}).get(
-          page_num, [])
-        questions = {pos.get("question_number") for pos in page_positions
-                     if pos.get("question_number") is not None}
-        if not questions:
-          continue
-        if common_questions is None:
-          common_questions = questions
-        else:
-          common_questions = common_questions & questions
-      if common_questions:
-        anchor_question = min(common_questions)
-    log.debug(
-      "Alignment page %s: anchor_question=%s",
-      page_num + 1,
-      anchor_question
-    )
+    layout_targets = {}
+    if qr_layout and target_dimensions:
+      # Printed QR centers for this page, in the common page frame (pixels).
+      for question_number, boxes in qr_layout.items():
+        for box in boxes:
+          if int(box["page"]) - 1 == page_num:
+            layout_targets[question_number] = (
+              (box["left"] + box["right"]) / 2.0 * target_dimensions[0],
+              (box["top"] + box["bottom"]) / 2.0 * target_dimensions[1])
 
     page_entries = []
-
-    # Collect all images for this page number
     for pdf_path in input_files:
       try:
-        doc = fitz.open(str(pdf_path))
-
-        if page_num < doc.page_count:
-          page = doc[page_num]
-
-          img, pre_resize_width, pre_resize_height = _render_page_image(
-            page, target_dimensions)
-
-          original_size = img.size
-          rotated_size = original_size
-          rotate_angle = 0.0
-          page_positions = []
-
-          if qr_positions_by_file:
-            page_positions = qr_positions_by_file.get(pdf_path, {}).get(
-              page_num, [])
-
-          if anchor_question is not None and page_positions:
-            angles = [pos.get("angle", 0.0) for pos in page_positions]
-            angles = [angle for angle in angles if angle is not None]
-            if angles:
-              angles_sorted = sorted(angles)
-              page_angle = angles_sorted[len(angles_sorted) // 2]
-              if abs(page_angle) >= 1.0:
-                rotate_angle = page_angle
-          if anchor_question is not None:
-            has_anchor = False
-            if page_positions:
-              has_anchor = any(
-                pos.get("question_number") == anchor_question
-                for pos in page_positions
-              )
-            log.debug(
-              "Alignment page %s pdf %s: anchor_available=%s positions=%s",
-              page_num + 1,
-              pdf_path.name,
-              has_anchor,
-              len(page_positions)
-            )
-
-          if rotate_angle:
-            img = img.rotate(rotate_angle, expand=True, fillcolor='white')
-            rotated_size = img.size
-
-          anchor = None
-          anchor_size = None
-          if rotate_angle and anchor_question is not None and page_positions:
-            try:
-              from .qr_scanner import QRScanner
-              qr_scanner = QRScanner()
-              if qr_scanner.available:
-                scan_result = qr_scanner._scan_image_step_up(img)
-                if scan_result and scan_result["qr_codes"]:
-                  qr_codes = scan_result["qr_codes"]
-                  candidates = [
-                    code for code in qr_codes
-                    if code.get("question_number") == anchor_question
-                  ]
-                  if candidates:
-                    anchor_code = candidates[0]
-                  else:
-                    anchor_code = None
-
-                  if anchor_code:
-                    rect = anchor_code["rect"]
-                    scale = scan_result["scale_to_base"]
-                    anchor = (
-                      (rect.top + rect.height) * scale,
-                      (rect.left + rect.width) * scale
-                    )
-                    anchor_size = max(rect.height, rect.width) * scale
-            except Exception as exc:
-              log.debug("QR rescan after rotation failed: %s", exc)
-
-          if anchor is None and anchor_question is not None and page_positions:
-            width_scale = 1.0
-            height_scale = 1.0
-            if target_dimensions and (pre_resize_width, pre_resize_height) != target_dimensions:
-              width_scale = target_dimensions[0] / pre_resize_width
-              height_scale = target_dimensions[1] / pre_resize_height
-            anchor_pos = None
-            candidates = [pos for pos in page_positions
-                          if pos.get("question_number") == anchor_question]
-            if candidates:
-              anchor_pos = candidates[0]
-
-            if anchor_pos:
-              x_pos = anchor_pos.get("x")
-              y_pos = anchor_pos.get("y")
-              width_pos = anchor_pos.get("width")
-              height_pos = anchor_pos.get("height")
-              if x_pos is not None and y_pos is not None:
-                if width_pos is not None and height_pos is not None:
-                  base_x = x_pos + width_pos
-                  base_y = y_pos + height_pos
-                else:
-                  base_x = x_pos
-                  base_y = y_pos
-
-                if rotate_angle:
-                  cx, cy = original_size[0] / 2.0, original_size[1] / 2.0
-                  theta = math.radians(rotate_angle)
-                  dx = base_x - cx
-                  dy = base_y - cy
-                  rotated_x = (dx * math.cos(theta) - dy * math.sin(theta)) + cx
-                  rotated_y = (dx * math.sin(theta) + dy * math.cos(theta)) + cy
-                  cx2, cy2 = rotated_size[0] / 2.0, rotated_size[1] / 2.0
-                  base_x = rotated_x + (cx2 - cx)
-                  base_y = rotated_y + (cy2 - cy)
-
-                x_anchor = base_x * width_scale
-                y_anchor = base_y * height_scale
-                anchor = (y_anchor, x_anchor)
-                if width_pos is not None and height_pos is not None:
-                  anchor_size = max(width_pos, height_pos) * max(width_scale,
-                                                                height_scale)
-
-          log.debug(
-            "Alignment page %s pdf %s: pre_resize=%sx%s target=%s rotate=%.2f anchor=%s anchor_size=%s",
-            page_num + 1,
-            pdf_path.name,
-            pre_resize_width,
-            pre_resize_height,
-            target_dimensions,
-            rotate_angle,
-            anchor,
-            anchor_size
-          )
-
-          page_entries.append({
-            # Only metadata is kept here; the blend re-renders each exam one
-            # at a time so concurrent pages do not hold every exam's image.
-            "size": img.size,
-            "anchor": anchor,
-            "anchor_size": anchor_size,
-            "rotation_deg": rotate_angle,
-            "pdf_path": pdf_path,
-            "target_width": target_dimensions[0] if target_dimensions else img.size[0],
-            "target_height": target_dimensions[1] if target_dimensions else img.size[1],
-            "source_width": pre_resize_width,
-            "source_height": pre_resize_height,
-            "rotated_width": rotated_size[0],
-            "rotated_height": rotated_size[1]
-          })
-          del img
-
-        doc.close()
+        with fitz.open(str(pdf_path)) as doc:
+          if page_num >= doc.page_count:
+            continue
+          rect = doc[page_num].rect
+          source_width = int(round(rect.width * 150 / 72.0))
+          source_height = int(round(rect.height * 150 / 72.0))
       except Exception as e:
-        log.error(
-          f"Failed to process page {page_num} from {pdf_path.name}: {e}")
+        log.error(f"Failed to open page {page_num} from {pdf_path.name}: {e}")
         continue
+      # Must match _render_page_image's pixmap size exactly.
+      target_w, target_h = target_dimensions or (source_width, source_height)
+
+      positions = []
+      if qr_positions_by_file:
+        positions = qr_positions_by_file.get(pdf_path, {}).get(page_num, []) or []
+      angles = sorted(pos["angle"] for pos in positions
+                      if pos.get("angle") is not None)
+      rotate_angle = 0.0
+      if angles and abs(angles[len(angles) // 2]) >= 1.0:
+        rotate_angle = angles[len(angles) // 2]
+      rotated_w, rotated_h = _rotated_size(target_w, target_h, rotate_angle)
+
+      # Decoded QR centers, mapped into this exam's resized+rotated frame.
+      centers = {}
+      qr_size = None
+      for pos in positions:
+        if pos.get("x") is None or pos.get("y") is None:
+          continue
+        width = pos.get("width") or 0.0
+        height = pos.get("height") or 0.0
+        x = (pos["x"] + width / 2.0) * target_w / source_width
+        y = (pos["y"] + height / 2.0) * target_h / source_height
+        centers[pos.get("question_number")] = _rotate_point(
+          x, y, target_w, target_h, rotate_angle)
+        size = max(width * target_w / source_width, height * target_h / source_height)
+        qr_size = max(qr_size or 0.0, size)
+
+      page_entries.append({
+        "pdf_path": pdf_path,
+        "size": (rotated_w, rotated_h),
+        "rotation_deg": rotate_angle,
+        "centers": centers,
+        "qr_size": qr_size,
+        "target_width": target_w,
+        "target_height": target_h,
+        "source_width": source_width,
+        "source_height": source_height,
+        "rotated_width": rotated_w,
+        "rotated_height": rotated_h,
+      })
 
     if not page_entries:
       log.warning(f"No images found for page {page_num}")
@@ -601,126 +580,61 @@ class ManualAlignmentService:
 
     max_width = max(entry["size"][0] for entry in page_entries)
     max_height = max(entry["size"][1] for entry in page_entries)
-
     for entry in page_entries:
-      width, height = entry["size"]
-      if width == max_width and height == max_height:
-        entry["pad_left"] = 0
-        entry["pad_top"] = 0
-        entry["padded_width"] = max_width
-        entry["padded_height"] = max_height
-        continue
-      pad_left = (max_width - width) // 2
-      pad_top = (max_height - height) // 2
-      entry["pad_left"] = pad_left
-      entry["pad_top"] = pad_top
+      entry["pad_left"] = (max_width - entry["size"][0]) // 2
+      entry["pad_top"] = (max_height - entry["size"][1]) // 2
       entry["padded_width"] = max_width
       entry["padded_height"] = max_height
-      if entry["anchor"]:
-        entry["anchor"] = (
-          entry["anchor"][0] + pad_top,
-          entry["anchor"][1] + pad_left
-        )
-
+      entry["centers"] = {
+        number: (x + entry["pad_left"], y + entry["pad_top"])
+        for number, (x, y) in entry["centers"].items()
+      }
     base_width, base_height = max_width, max_height
-    anchor_sizes = [entry["anchor_size"] for entry in page_entries
-                    if entry["anchor"] and entry["anchor_size"]]
-    cap = max(anchor_sizes) if anchor_sizes else None
-    ref_anchor = self._median_anchor(page_entries)
-    if ref_anchor is not None and cap is not None:
-      # Drop individual anchors that land implausibly far from the rest (a
-      # misread or a different code) instead of abandoning the whole page.
-      for entry in page_entries:
-        anchor = entry["anchor"]
-        if anchor and (abs(ref_anchor[0] - anchor[0]) > cap or
-                       abs(ref_anchor[1] - anchor[1]) > cap):
-          log.info(
-            "Alignment page %s pdf %s: ignoring outlier anchor %s (median %s, cap %.1f)",
-            page_num + 1, entry["pdf_path"].name, anchor, ref_anchor, cap)
-          entry["anchor"] = None
-      ref_anchor = self._median_anchor(page_entries)
+    if layout_targets:
+      # Layout targets live in the unrotated common page frame; put them in
+      # the padded frame of an unrotated page.
+      pad_x = (max_width - (target_dimensions or (max_width, max_height))[0]) // 2
+      pad_y = (max_height - (target_dimensions or (max_width, max_height))[1]) // 2
+      layout_targets = {number: (x + pad_x, y + pad_y)
+                        for number, (x, y) in layout_targets.items()}
 
-    if ref_anchor is not None:
-      # Shift each exam onto the median anchor. Exams without a usable anchor
-      # stay put, which is the middle of the pack rather than an extreme:
-      # unaligned scans are already close to registered.
-      shifts = []
-      for entry in page_entries:
-        if entry["anchor"]:
-          shifts.append((ref_anchor[1] - entry["anchor"][1],
-                         ref_anchor[0] - entry["anchor"][0]))
-        else:
-          shifts.append((0, 0))
-      min_dx = min(dx for dx, _ in shifts)
-      min_dy = min(dy for _, dy in shifts)
-      max_dx = max(dx for dx, _ in shifts)
-      max_dy = max(dy for _, dy in shifts)
+    shifts, mode = _plan_page_shifts(page_entries, layout_targets)
+    log.info("Alignment page %s: %s; %d/%d exams shifted", page_num + 1, mode,
+             sum(1 for shift in shifts if shift is not None), len(page_entries))
+    shifts = [shift or (0.0, 0.0) for shift in shifts]
+    min_dx = min(dx for dx, _ in shifts)
+    min_dy = min(dy for _, dy in shifts)
+    max_dx = max(dx for dx, _ in shifts)
+    max_dy = max(dy for _, dy in shifts)
+    output_size = (int(math.ceil(base_width + (max_dx - min_dx))),
+                   int(math.ceil(base_height + (max_dy - min_dy))))
+    offsets = [(int(math.floor(dx - min_dx)), int(math.floor(dy - min_dy)))
+               for dx, dy in shifts]
 
-      output_width = int(math.ceil(base_width + (max_dx - min_dx)))
-      output_height = int(math.ceil(base_height + (max_dy - min_dy)))
-      output_size = (max(output_width, base_width),
-                     max(output_height, base_height))
-
-      offsets = [
-        (int(math.floor(dx - min_dx)), int(math.floor(dy - min_dy)))
-        for dx, dy in shifts
-      ]
-    else:
-      output_size = (base_width, base_height)
-      offsets = [(0, 0) for _ in page_entries]
-
-    for entry, offset in zip(page_entries, offsets):
-      entry["offset_x"] = offset[0]
-      entry["offset_y"] = offset[1]
-      entry["canvas_width"] = output_size[0]
-      entry["canvas_height"] = output_size[1]
-      anchor_aligned = None
-      if entry.get("anchor"):
-        anchor_aligned = (
-          entry["anchor"][0] + entry["offset_y"],
-          entry["anchor"][1] + entry["offset_x"]
-        )
-
-      log.debug(
-        "Alignment page %s pdf %s: pad_left=%s pad_top=%s offset=(%s,%s) canvas=%sx%s anchor_padded=%s anchor_aligned=%s ref_anchor=%s",
-        page_num + 1,
-        entry["pdf_path"].name,
-        entry.get("pad_left", 0),
-        entry.get("pad_top", 0),
-        entry.get("offset_x", 0),
-        entry.get("offset_y", 0),
-        entry.get("canvas_width", base_width),
-        entry.get("canvas_height", base_height),
-        entry.get("anchor"),
-        anchor_aligned,
-        ref_anchor
-      )
-
-      pdf_path = entry["pdf_path"]
-      anchor_value = entry.get("anchor")
-      page_transforms[pdf_path] = {
-        "anchor_question": anchor_question,
-        "anchor_y": anchor_value[0] if anchor_value else None,
-        "anchor_x": anchor_value[1] if anchor_value else None,
-        "anchor_aligned_y": anchor_aligned[0] if anchor_aligned else None,
-        "anchor_aligned_x": anchor_aligned[1] if anchor_aligned else None,
-        "ref_anchor_y": ref_anchor[0] if ref_anchor else None,
-        "ref_anchor_x": ref_anchor[1] if ref_anchor else None,
-        "rotation_deg": entry.get("rotation_deg", 0.0),
-        "offset_x": entry.get("offset_x", 0),
-        "offset_y": entry.get("offset_y", 0),
-        "pad_left": entry.get("pad_left", 0),
-        "pad_top": entry.get("pad_top", 0),
-        "padded_width": entry.get("padded_width", base_width),
-        "padded_height": entry.get("padded_height", base_height),
-        "canvas_width": entry.get("canvas_width", base_width),
-        "canvas_height": entry.get("canvas_height", base_height),
-        "target_width": entry.get("target_width", base_width),
-        "target_height": entry.get("target_height", base_height),
-        "source_width": entry.get("source_width", base_width),
-        "source_height": entry.get("source_height", base_height),
-        "rotated_width": entry.get("rotated_width", base_width),
-        "rotated_height": entry.get("rotated_height", base_height)
+    for entry, (offset_x, offset_y), shift in zip(page_entries, offsets, shifts):
+      entry["offset_x"] = offset_x
+      entry["offset_y"] = offset_y
+      page_transforms[entry["pdf_path"]] = {
+        "alignment_mode": mode,
+        "rotation_deg": entry["rotation_deg"],
+        "offset_x": offset_x,
+        "offset_y": offset_y,
+        "pad_left": entry["pad_left"],
+        "pad_top": entry["pad_top"],
+        "padded_width": max_width,
+        "padded_height": max_height,
+        "canvas_width": output_size[0],
+        "canvas_height": output_size[1],
+        "target_width": entry["target_width"],
+        "target_height": entry["target_height"],
+        "source_width": entry["source_width"],
+        "source_height": entry["source_height"],
+        "rotated_width": entry["rotated_width"],
+        "rotated_height": entry["rotated_height"],
+        # Where an unshifted page's origin lands on the canvas; layout
+        # fractions map to the composite through this.
+        "canvas_origin_x": -min_dx,
+        "canvas_origin_y": -min_dy,
       }
 
     # Create composite by averaging all images
