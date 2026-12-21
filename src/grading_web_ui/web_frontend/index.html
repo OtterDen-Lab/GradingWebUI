@@ -273,18 +273,18 @@
             <section id="session-section" class="section active">
                 <h2>Start Grading Session</h2>
 
+                <div style="display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap;">
+                    <button id="new-session-btn" class="btn btn-primary instructor-only">+ Create New Session</button>
+                    <button id="import-session-btn" class="btn btn-secondary instructor-only">Import Session</button>
+                    <button id="compare-sessions-btn" class="btn btn-secondary instructor-only">Compare Sessions (CSV)</button>
+                    <button id="manage-users-btn" class="btn btn-secondary instructor-only">Manage Users</button>
+                </div>
+
                 <!-- Existing Sessions -->
                 <div id="existing-sessions">
                     <h3>Recent Sessions</h3>
                     <div id="session-list"></div>
                 </div>
-
-              <div style="display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap;">
-                <button id="new-session-btn" class="btn btn-primary instructor-only">+ Create New Session</button>
-                <button id="import-session-btn" class="btn btn-secondary instructor-only">Import Session</button>
-                <button id="compare-sessions-btn" class="btn btn-secondary instructor-only">Compare Sessions (CSV)</button>
-                <button id="manage-users-btn" class="btn btn-secondary instructor-only">Manage Users</button>
-              </div>
                 <input type="file" id="import-file-input" accept=".json" style="display: none;">
             </section>
 
