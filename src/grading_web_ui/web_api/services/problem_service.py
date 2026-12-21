@@ -20,6 +20,7 @@ ALIGNMENT_BASE_DPI = 150
 _TRANSFORM_PIXEL_KEYS = (
   "target_width", "target_height", "pad_left", "pad_top", "padded_width",
   "padded_height", "offset_x", "offset_y", "canvas_width", "canvas_height",
+  "layout_width", "layout_height", "canvas_origin_x", "canvas_origin_y",
 )
 
 
@@ -185,12 +186,23 @@ class ProblemService:
     canvas_w = (transform or {}).get("canvas_width") or (transform or {}).get("target_width") or page_px_w
     canvas_h = (transform or {}).get("canvas_height") or (transform or {}).get("target_height") or page_px_h
 
-    margin = max((box["right"] - box["left"]) * canvas_w,
-                 (box["bottom"] - box["top"]) * canvas_h) * pad
-    x0 = box["left"] * canvas_w - margin
-    y0 = box["top"] * canvas_h - margin
-    x1 = box["right"] * canvas_w + margin
-    y1 = box["bottom"] * canvas_h + margin
+    # Layout-aligned pages put the printed page frame at a known spot on the
+    # canvas (which can be larger than the page, e.g. after print-scale
+    # correction); otherwise treat the canvas itself as the page.
+    frame_w, frame_h, frame_x, frame_y = canvas_w, canvas_h, 0.0, 0.0
+    if transform and transform.get("alignment_mode") == "layout" and transform.get("layout_width"):
+      frame_w = transform["layout_width"]
+      frame_h = transform["layout_height"]
+      frame_x = ((transform["padded_width"] - frame_w) // 2 +
+                 transform.get("canvas_origin_x", 0.0))
+      frame_y = ((transform["padded_height"] - frame_h) // 2 +
+                 transform.get("canvas_origin_y", 0.0))
+    margin = max((box["right"] - box["left"]) * frame_w,
+                 (box["bottom"] - box["top"]) * frame_h) * pad
+    x0 = frame_x + box["left"] * frame_w - margin
+    y0 = frame_y + box["top"] * frame_h - margin
+    x1 = frame_x + box["right"] * frame_w + margin
+    y1 = frame_y + box["bottom"] * frame_h + margin
 
     rotation_deg = 0.0
     if transform:

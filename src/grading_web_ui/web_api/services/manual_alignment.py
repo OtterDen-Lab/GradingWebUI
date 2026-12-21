@@ -141,6 +141,88 @@ def _plan_page_shifts(page_entries: List[Dict],
   return shifts, mode
 
 
+# Printing at another paper size (Letter <-> A4 "fit to page") shrinks or grows
+# the whole page uniformly by a few percent. Larger factors are misreads.
+PRINT_SCALE_LIMITS = (0.85, 1.15)
+# Below this the correction is under a pixel or two; skip the resample.
+PRINT_SCALE_MIN_CORRECTION = 0.002
+# Only QR pairs at least this far apart (fraction of page height) vote, so a
+# couple of pixels of detection noise cannot fake a scale.
+PRINT_SCALE_MIN_PAIR_SPAN = 0.15
+
+
+def _estimate_print_scales(
+    input_files: List[Path],
+    target_dimensions: Optional[tuple[int, int]],
+    qr_positions_by_file: Optional[Dict[Path, Dict[int, List[Dict]]]],
+    qr_layout: Optional[Dict[int, List[Dict[str, float]]]]
+) -> Dict[Path, float]:
+  """Per-exam print scale (printed size / scanned size) from QR spacing.
+
+  Each pair of decoded QR codes on the same page votes printed distance /
+  observed distance; the exam takes the median over all its pages. Exams
+  with no usable pair, or an implausible result, keep scale 1.0.
+  """
+  scales: Dict[Path, float] = {}
+  if not (qr_layout and target_dimensions and qr_positions_by_file):
+    return scales
+  target_w, target_h = target_dimensions
+  printed: Dict[tuple[int, int], tuple[float, float]] = {}
+  for number, boxes in qr_layout.items():
+    for box in boxes:
+      printed[(int(box["page"]) - 1, number)] = (
+        (box["left"] + box["right"]) / 2.0 * target_w,
+        (box["top"] + box["bottom"]) / 2.0 * target_h)
+  min_span = PRINT_SCALE_MIN_PAIR_SPAN * target_h
+
+  for pdf_path in input_files:
+    pages = qr_positions_by_file.get(pdf_path) or {}
+    if not pages:
+      continue
+    try:
+      with fitz.open(str(pdf_path)) as doc:
+        page_sizes = {index: (doc[index].rect.width * 150 / 72.0,
+                              doc[index].rect.height * 150 / 72.0)
+                      for index in pages if 0 <= index < doc.page_count}
+    except Exception as exc:
+      log.warning("Print scale: could not open %s: %s", pdf_path.name, exc)
+      continue
+    votes = []
+    for page_num, positions in pages.items():
+      if page_num not in page_sizes:
+        continue
+      source_w, source_h = page_sizes[page_num]
+      observed = {}
+      for pos in positions or []:
+        number = pos.get("question_number")
+        if pos.get("x") is None or pos.get("y") is None or (page_num, number) not in printed:
+          continue
+        observed[number] = (
+          (pos["x"] + (pos.get("width") or 0.0) / 2.0) * target_w / source_w,
+          (pos["y"] + (pos.get("height") or 0.0) / 2.0) * target_h / source_h)
+      numbers = sorted(observed)
+      for i, first in enumerate(numbers):
+        for second in numbers[i + 1:]:
+          p1, p2 = printed[(page_num, first)], printed[(page_num, second)]
+          o1, o2 = observed[first], observed[second]
+          printed_span = math.hypot(p1[0] - p2[0], p1[1] - p2[1])
+          observed_span = math.hypot(o1[0] - o2[0], o1[1] - o2[1])
+          if printed_span >= min_span and observed_span > 0:
+            votes.append(printed_span / observed_span)
+    if not votes:
+      continue
+    scale = _median(votes)
+    low, high = PRINT_SCALE_LIMITS
+    if not low <= scale <= high:
+      log.info("Print scale: ignoring implausible %.3f for %s", scale, pdf_path.name)
+      continue
+    if abs(scale - 1.0) >= PRINT_SCALE_MIN_CORRECTION:
+      log.info("Print scale: %s scanned at %.1f%% of printed size (%d QR pairs)",
+               pdf_path.name, 100.0 / scale, len(votes))
+      scales[pdf_path] = scale
+  return scales
+
+
 def _composite_workers(page_count: int) -> int:
   """Pages blended concurrently.
 
@@ -310,8 +392,9 @@ class ManualAlignmentService:
       rows = []
       for fraction in fractions:
         if transform:
-          pad_top = (transform["padded_height"] - transform["target_height"]) // 2
-          y = (fraction * transform["target_height"] + pad_top +
+          page_height = transform.get("layout_height", transform["target_height"])
+          pad_top = (transform["padded_height"] - page_height) // 2
+          y = (fraction * page_height + pad_top +
                transform.get("canvas_origin_y", 0.0))
         else:
           y = fraction * dimensions[page_num][1]
@@ -471,6 +554,9 @@ class ManualAlignmentService:
     for pdf_path in input_files:
       transforms_by_file[pdf_path] = {}
 
+    print_scales = _estimate_print_scales(
+      input_files, target_dimensions, qr_positions_by_file, qr_layout)
+
     workers = _composite_workers(max_pages)
     log.info("Building %d page composites with %d worker(s)", max_pages, workers)
     completed = 0
@@ -480,7 +566,7 @@ class ManualAlignmentService:
         with stage_timing.stage("alignment: composite page (per page)"):
           return page_num, self._build_page_composite(
             page_num, input_files, target_dimensions, qr_positions_by_file,
-            alpha, output_dir, qr_layout)
+            alpha, output_dir, qr_layout, print_scales)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
       for page_num, result in executor.map(build, range(max_pages)):
@@ -507,7 +593,8 @@ class ManualAlignmentService:
       qr_positions_by_file: Optional[Dict[Path, Dict[int, List[Dict]]]],
       alpha: float,
       output_dir: Optional[Path],
-      qr_layout: Optional[Dict[int, List[Dict[str, float]]]] = None
+      qr_layout: Optional[Dict[int, List[Dict[str, float]]]] = None,
+      print_scales: Optional[Dict[Path, float]] = None
   ) -> Optional[tuple[str, tuple[int, int], Dict[Path, Dict]]]:
     """Render, align and blend one page number across all exams.
 
@@ -541,6 +628,12 @@ class ManualAlignmentService:
         continue
       # Must match _render_page_image's pixmap size exactly.
       target_w, target_h = target_dimensions or (source_width, source_height)
+      # An exam printed at another paper size gets resized back to the
+      # printed scale; padding below keeps it centered on the common frame.
+      print_scale = (print_scales or {}).get(pdf_path, 1.0)
+      if print_scale != 1.0:
+        target_w = max(1, int(round(target_w * print_scale)))
+        target_h = max(1, int(round(target_h * print_scale)))
 
       positions = []
       if qr_positions_by_file:
@@ -571,6 +664,7 @@ class ManualAlignmentService:
         "pdf_path": pdf_path,
         "size": (rotated_w, rotated_h),
         "rotation_deg": rotate_angle,
+        "print_scale": print_scale,
         "centers": centers,
         "qr_size": qr_size,
         "target_width": target_w,
@@ -626,6 +720,7 @@ class ManualAlignmentService:
       page_transforms[entry["pdf_path"]] = {
         "alignment_mode": mode,
         "rotation_deg": entry["rotation_deg"],
+        "print_scale": entry["print_scale"],
         "offset_x": offset_x,
         "offset_y": offset_y,
         "pad_left": entry["pad_left"],
@@ -638,6 +733,10 @@ class ManualAlignmentService:
         "target_height": entry["target_height"],
         "source_width": entry["source_width"],
         "source_height": entry["source_height"],
+        # Common page size the layout fractions refer to (target size is
+        # this times print_scale).
+        "layout_width": (target_dimensions or (entry["target_width"], entry["target_height"]))[0],
+        "layout_height": (target_dimensions or (entry["target_width"], entry["target_height"]))[1],
         "rotated_width": entry["rotated_width"],
         "rotated_height": entry["rotated_height"],
         # Where an unshifted page's origin lands on the canvas; layout
@@ -650,7 +749,8 @@ class ManualAlignmentService:
     def aligned_images():
       for entry in page_entries:
         with fitz.open(str(entry["pdf_path"])) as doc:
-          img, _, _ = _render_page_image(doc[page_num], target_dimensions)
+          img, _, _ = _render_page_image(
+            doc[page_num], (entry["target_width"], entry["target_height"]))
         if entry["rotation_deg"]:
           img = img.rotate(entry["rotation_deg"], expand=True, fillcolor='white')
         if img.size != (max_width, max_height):

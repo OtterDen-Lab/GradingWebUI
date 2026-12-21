@@ -100,3 +100,94 @@ def test_rotate_point_matches_pil_rotation():
   ys, xs = np.where(rotated < 128)
   x, y = _rotate_point(300, 100, 400, 600, 5.0)
   assert abs(x - xs.mean()) < 1.5 and abs(y - ys.mean()) < 1.5
+
+
+def _make_scaled_exam(path, scale, markers):
+  """Exam printed at `scale` about the page center (fit-to-page on other paper)."""
+  doc = fitz.open()
+  page = doc.new_page()
+  width, height = 1240, 1755  # page px @150dpi (approximately)
+  for x, y in markers:
+    cx = width / 2 + (x + QR / 2 - width / 2) * scale
+    cy = height / 2 + (y + QR / 2 - height / 2) * scale
+    size = QR * scale
+    rect = fitz.Rect((cx - size / 2) / DPI_SCALE, (cy - size / 2) / DPI_SCALE,
+                     (cx + size / 2) / DPI_SCALE, (cy + size / 2) / DPI_SCALE)
+    page.draw_rect(rect, color=(0, 0, 0), fill=(0, 0, 0))
+  doc.save(path)
+  positions = []
+  for number, (x, y) in enumerate(markers, start=1):
+    cx = width / 2 + (x + QR / 2 - width / 2) * scale
+    cy = height / 2 + (y + QR / 2 - height / 2) * scale
+    positions.append({"question_number": number, "x": cx - QR * scale / 2,
+                      "y": cy - QR * scale / 2, "width": QR * scale,
+                      "height": QR * scale, "angle": 0.0})
+  return path, {0: positions}
+
+
+def _dark_rows(composite_b64):
+  gray = np.asarray(Image.open(io.BytesIO(base64.b64decode(composite_b64))).convert("L"))
+  return gray
+
+
+def test_layout_mode_undoes_print_scale_so_top_and_bottom_codes_line_up(tmp_path):
+  """A page printed at 97% (A4 fit-to-page) must not leave top codes low and
+  bottom codes high once aligned."""
+  from grading_web_ui.web_api.services.manual_alignment import ManualAlignmentService as S
+  markers = [(1000, 150), (1000, 800), (1000, 1500)]
+  files, positions = {}, {}
+  for name, scale in (("letter", 1.0), ("a4", 0.97), ("letter2", 1.0)):
+    path, pos = _make_scaled_exam(tmp_path / f"{name}.pdf", scale, markers)
+    files[name], positions[path] = path, pos
+  layout = {number: [{"page": 1, "left": x / 1240, "top": y / 1755,
+                      "right": (x + QR) / 1240, "bottom": (y + QR) / 1755}]
+            for number, (x, y) in enumerate(markers, start=1)}
+
+  composites, dims, transforms = S().create_composite_images(
+    list(files.values()), qr_positions_by_file=positions, qr_layout=layout)
+
+  assert abs(transforms[files["a4"]][0]["print_scale"] - 1 / 0.97) < 0.005
+  assert transforms[files["letter"]][0]["print_scale"] == 1.0
+
+  def landed(name, number):
+    t = transforms[files[name]][0]
+    point = positions[files[name]][0][number - 1]
+    mapped = S._map_point_to_composite(point["x"] + point["width"] / 2,
+                                       point["y"] + point["height"] / 2, t)
+    return mapped  # (y, x) on the composite
+
+  for number in (1, 2, 3):
+    letter_y, letter_x = landed("letter", number)
+    a4_y, a4_x = landed("a4", number)
+    assert abs(a4_y - letter_y) <= 2 and abs(a4_x - letter_x) <= 2, number
+
+  # And the pixels agree: the composite has one sharp black square per code,
+  # not a smear (rows fully dark in the QR column only near printed spots).
+  gray = _dark_rows(composites[0])
+  t = transforms[files["letter"]][0]
+  column = int(1000 + QR / 2 + t["pad_left"] + t["offset_x"])
+  dark = np.where(gray[:, column] < 60)[0]
+  # Each marker is ~60 px tall; three markers -> roughly 180 dark rows.
+  # A 3% misalignment would add ~40 px of partial darkness at the top/bottom.
+  assert 160 <= len(dark) <= 200
+
+  # Layout QR crops (used to decode codes during splitting) stay centered on
+  # the code even though the scaled exam enlarged the canvas.
+  from grading_web_ui.web_api.services.problem_service import ProblemService
+  for name in ("letter", "a4"):
+    with fitz.open(files[name]) as doc:
+      for boxes in layout.values():
+        crop = ProblemService().render_page_fraction(
+          doc, 0, boxes[0], page_transforms={"0": transforms[files[name]][0]},
+          dpi=300, pad=0.5)
+        ys, xs = np.where(np.asarray(crop.convert("L")) < 60)
+        assert abs(xs.mean() - crop.size[0] / 2) <= 4
+        assert abs(ys.mean() - crop.size[1] / 2) <= 4
+
+
+def test_print_scale_ignores_exams_without_a_wide_pair(tmp_path):
+  from grading_web_ui.web_api.services.manual_alignment import _estimate_print_scales
+  path, pos = _make_scaled_exam(tmp_path / "one.pdf", 0.97, [(1000, 150)])
+  layout = {1: [{"page": 1, "left": 1000 / 1240, "top": 150 / 1755,
+                 "right": 1060 / 1240, "bottom": 210 / 1755}]}
+  assert _estimate_print_scales([path], (1240, 1755), {path: pos}, layout) == {}
