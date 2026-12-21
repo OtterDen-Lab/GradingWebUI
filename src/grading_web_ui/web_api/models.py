@@ -263,6 +263,9 @@ class UploadResponse(BaseModel):
   num_exams: Optional[int] = None
   auto_processed: Optional[bool] = None
   suggested_split_points: Optional[dict] = None  # page_num -> list of y positions
+  # page_num of the page before a boundary -> whether the boundary starts a
+  # new question (from the quiz scan layout); omitted boundaries break.
+  suggested_page_breaks: Optional[dict] = None
 
 
 # Authentication Models

@@ -907,7 +907,11 @@ def test_prepare_alignment_reads_layout_spots_before_whole_pages(
   monkeypatch.setattr(uploads_routes, "_session_layout_yaml", lambda data: "yaml")
   monkeypatch.setattr(uploads_routes, "qr_regions_by_question",
                       lambda text: layout_boxes)
-  monkeypatch.setattr(uploads_routes, "question_layouts", lambda text: {})
+  monkeypatch.setattr(uploads_routes, "question_layouts", lambda text: {
+    2: {"regions": [
+      {"page": 2, "left": 0.07, "top": 0.05, "right": 0.93, "bottom": 0.9},
+      {"page": 3, "left": 0.07, "top": 0.05, "right": 0.93, "bottom": 0.95}],
+      "qr_regions": [], "allocated": True}})
   SessionRepository().update_metadata(session_id, {
     "file_paths": [str(pdf_path)],
     "file_metadata": {str(pdf_path): {"hash": "layout-hash",
@@ -935,7 +939,11 @@ def test_prepare_alignment_reads_layout_spots_before_whole_pages(
   class FakeAlignmentService:
     def create_composite_images(self, files, qr_positions_by_file=None, **kwargs):
       captured["positions"] = qr_positions_by_file
-      return ({0: "ZmFrZQ=="}, {0: (100, 200)}, {pdf_path: {0: {}}})
+      return ({p: "ZmFrZQ==" for p in range(3)}, {p: (100, 200) for p in range(3)},
+              {pdf_path: {p: {} for p in range(3)}})
+
+    def suggest_split_points_from_layout(self, splits, dims, transforms):
+      return {}
 
     def suggest_split_points_from_composites(self, *args, **kwargs):
       return {0: [40]}
@@ -948,6 +956,9 @@ def test_prepare_alignment_reads_layout_spots_before_whole_pages(
   assert response.status_code == 200
   # Page 2 (index 1) had an unread printed code; page 3 has none to read.
   assert scanned_pages == [[1]]
+  # The layout's page-break plan must survive the response model: break
+  # before Q2 on page 2, not inside it.
+  assert response.json()["suggested_page_breaks"] == {"0": True, "1": False}
   positions = next(iter(captured["positions"].values()))
   assert {p["question_number"] for p in positions[0]} == {1}
   assert {p["question_number"] for p in positions[1]} == {2}
