@@ -1591,3 +1591,95 @@ body.role-ta .instructor-only {
     outline: 3px solid #f59e0b;
     outline-offset: 2px;
 }
+
+/* Exam split view: all composite pages as one continuous scroll */
+.alignment-scroll {
+    margin: 20px auto;
+    border: 1px solid var(--gray-200);
+    background: white;
+}
+
+.alignment-page {
+    position: relative;
+    cursor: crosshair;
+    line-height: 0;
+}
+
+.alignment-page-image {
+    display: block;
+    width: 100%;
+    height: auto;
+    user-select: none;
+}
+
+.alignment-page-skipped .alignment-page-image {
+    opacity: 0.3;
+}
+
+.alignment-page-label {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: rgba(17, 24, 39, 0.65);
+    color: white;
+    font-size: 12px;
+    line-height: 1.4;
+    pointer-events: none;
+}
+
+.alignment-split-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    margin-top: -1px;
+    background: #ef4444;
+    opacity: 0.8;
+    cursor: pointer;
+    line-height: 1.4;
+}
+
+.alignment-split-line:hover {
+    opacity: 1;
+    height: 5px;
+}
+
+.alignment-split-line span {
+    position: absolute;
+    right: 6px;
+    top: -20px;
+    padding: 1px 8px;
+    border-radius: 3px;
+    background: #ef4444;
+    color: white;
+    font-size: 12px;
+    pointer-events: none;
+}
+
+/* Page boundary: dashed = the question continues, solid red = new question */
+.alignment-seam {
+    display: block;
+    width: 100%;
+    padding: 4px 8px;
+    border: 0;
+    border-top: 2px dashed var(--gray-400, #9ca3af);
+    border-bottom: 2px dashed var(--gray-400, #9ca3af);
+    background: #f3f4f6;
+    color: var(--gray-600);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.alignment-seam:hover {
+    background: #e5e7eb;
+}
+
+.alignment-seam.is-break {
+    border-top: 3px solid #ef4444;
+    border-bottom: 3px solid #ef4444;
+    background: #fef2f2;
+    color: #b91c1c;
+    font-weight: 600;
+}

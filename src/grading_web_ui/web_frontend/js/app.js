@@ -1871,6 +1871,19 @@ function showAlignmentInterface(composites, pageDimensions, numExams, suggestedS
             splitPoints[parseInt(pageNum, 10)] = points.map(y => Math.round(y));
         });
     }
+    const pageNumbers = Object.keys(composites).map(n => parseInt(n, 10)).sort((a, b) => a - b);
+
+    // A break between pages is a split at the top of the next page. With a
+    // quiz layout the server says which boundaries start a question; without
+    // one, every boundary breaks (the previous default).
+    for (let i = 1; i < pageNumbers.length; i++) {
+        const pageNum = pageNumbers[i];
+        const previous = pageNumbers[i - 1];
+        const shouldBreak = suggestedPageBreaks
+            ? Boolean(suggestedPageBreaks[String(previous)])
+            : true;
+        setAlignmentPageBreak(pageNum, shouldBreak);
+    }
 
     // Hide upload area, show alignment interface
     document.getElementById('upload-area').style.display = 'none';
@@ -1878,43 +1891,28 @@ function showAlignmentInterface(composites, pageDimensions, numExams, suggestedS
     const container = document.getElementById('upload-progress-container');
     container.style.display = 'block';
 
+    const layoutNote = suggestedPageBreaks
+        ? '<p style="margin: 6px 0; color: var(--gray-700);">Breaks were placed from the quiz layout. Check them, then submit.</p>'
+        : '';
     const statusDiv = document.getElementById('upload-status');
     statusDiv.innerHTML = `
-        <h3>Manual Exam Alignment</h3>
-        <p>Click on the composite images below to mark where questions should be split.</p>
-        <p><strong>Instructions:</strong></p>
+        <h3>Exam Splits</h3>
+        ${layoutNote}
         <ul style="text-align: left; margin: 10px 0;">
-            <li><strong>Click</strong> on the image to add a split line</li>
-            <li><strong>Click</strong> a red line to remove it</li>
-            <li>Split lines mark the <strong>top</strong> of each question</li>
+            <li>The whole exam is shown as one scroll. Each red line marks the <strong>top</strong> of a question.</li>
+            <li><strong>Click</strong> the page to add a line; <strong>click</strong> a line to remove it.</li>
+            <li>Between pages, <strong>click the seam</strong> to toggle a break. A dashed seam means the question continues onto the next page.</li>
         </ul>
-        <div style="background: #eff6ff; padding: 10px; border-radius: 6px; margin: 10px 0;">
+        <div style="display: flex; gap: 18px; flex-wrap: wrap; background: #eff6ff; padding: 10px; border-radius: 6px; margin: 10px 0;">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                 <input type="checkbox" id="skip-first-region-checkbox" checked>
                 <span style="color: var(--gray-700);">Skip first region (header/name area)</span>
             </label>
-            <small style="display: block; margin-top: 5px; color: var(--gray-600);">
-                ℹ️ The first split line usually marks the header/title area, not a question. Leave this checked to skip it.
-            </small>
-        </div>
-        <div style="background: #eff6ff; padding: 10px; border-radius: 6px; margin: 10px 0;">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                 <input type="checkbox" id="last-page-blank-checkbox">
                 <span style="color: var(--gray-700);">Last page is blank</span>
             </label>
-            <small style="display: block; margin-top: 5px; color: var(--gray-600);">
-                ℹ️ Check this if the last page is blank (common with odd-numbered page counts). The last page will be skipped during processing.
-            </small>
-        </div>
-        <div style="background: #fef3c7; padding: 10px; border-radius: 6px; margin: 10px 0;">
-            <strong style="color: var(--gray-800);">📄 Multi-page questions:</strong>
-            <p style="color: var(--gray-700); margin: 5px 0; font-size: 14px;">
-                Questions can span multiple pages. Use the checkboxes between pages to explicitly break questions at page boundaries when needed.
-            </p>
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-top: 10px;">
-                <input type="checkbox" id="break-all-boundaries-checkbox" checked>
-                <span style="color: var(--gray-800); font-weight: 500;">Break all page boundaries (questions don't span pages)</span>
-            </label>
+            <strong id="alignment-question-count" style="margin-left: auto; color: var(--gray-800);"></strong>
         </div>
         <div style="display: flex; gap: 10px; margin-top: 15px;">
             <button id="submit-alignment-btn" class="btn btn-primary">Submit Split Points & Process Exams</button>
@@ -1928,41 +1926,22 @@ function showAlignmentInterface(composites, pageDimensions, numExams, suggestedS
 
     const pagesContainer = document.createElement('div');
     pagesContainer.id = 'alignment-pages-container';
-    pagesContainer.style.marginTop = '20px';
-
-    const pageNumbers = Object.keys(composites).map(n => parseInt(n)).sort((a, b) => a - b);
+    pagesContainer.className = 'alignment-scroll';
+    pagesContainer.style.width = `min(100%, ${ALIGNMENT_DEFAULT_DISPLAY_WIDTH}px)`;
 
     for (let i = 0; i < pageNumbers.length; i++) {
         const pageNum = pageNumbers[i];
-        const imageBase64 = composites[pageNum];
-
-        const pageSection = createAlignmentPageSection(pageNum, imageBase64);
-        pagesContainer.appendChild(pageSection);
-
-        // Add page boundary control between pages (not after last page)
-        if (i < pageNumbers.length - 1) {
-            const nextPageNum = pageNumbers[i + 1];
-            const boundaryControl = createPageBoundaryControl(pageNum, nextPageNum);
-            pagesContainer.appendChild(boundaryControl);
+        if (i > 0) {
+            pagesContainer.appendChild(createAlignmentSeam(pageNum));
         }
+        pagesContainer.appendChild(createAlignmentPage(pageNum, composites[pageNum]));
     }
-
     container.appendChild(pagesContainer);
 
-    // Add bottom controls with second "last page blank" checkbox
     const bottomControls = document.createElement('div');
     bottomControls.id = 'alignment-bottom-controls';
     bottomControls.style.cssText = 'margin: 20px; text-align: center;';
     bottomControls.innerHTML = `
-        <div style="background: #eff6ff; padding: 10px; border-radius: 6px; margin: 10px auto; max-width: 600px;">
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                <input type="checkbox" id="last-page-blank-checkbox-bottom">
-                <span style="color: var(--gray-700);">Last page is blank</span>
-            </label>
-            <small style="display: block; margin-top: 5px; color: var(--gray-600);">
-                ℹ️ Check this if the last page is blank (common with odd-numbered page counts). The last page will be skipped during processing.
-            </small>
-        </div>
         <div style="display: flex; gap: 10px; justify-content: center; margin-top: 15px;">
             <button id="submit-alignment-bottom-btn" class="btn btn-primary">Submit Split Points & Process Exams</button>
             <button id="go-to-top-btn" class="btn btn-secondary">↑ Go to Top</button>
@@ -1970,298 +1949,139 @@ function showAlignmentInterface(composites, pageDimensions, numExams, suggestedS
     `;
     container.appendChild(bottomControls);
 
-    // Setup button handlers
     document.getElementById('submit-alignment-btn').onclick = submitAlignment;
     document.getElementById('submit-alignment-bottom-btn').onclick = submitAlignment;
     document.getElementById('cancel-alignment-btn').onclick = cancelAlignment;
     document.getElementById('go-to-top-btn').onclick = () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
+    document.getElementById('skip-first-region-checkbox').addEventListener('change', renderAlignmentSplits);
+    document.getElementById('last-page-blank-checkbox').addEventListener('change', renderAlignmentSplits);
 
-    // Sync the two "last page blank" checkboxes
-    const topCheckbox = document.getElementById('last-page-blank-checkbox');
-    const bottomCheckbox = document.getElementById('last-page-blank-checkbox-bottom');
+    renderAlignmentSplits();
+}
 
-    topCheckbox.addEventListener('change', (e) => {
-        bottomCheckbox.checked = e.target.checked;
-    });
-
-    bottomCheckbox.addEventListener('change', (e) => {
-        topCheckbox.checked = e.target.checked;
-    });
-
-    // Handle "break all boundaries" checkbox
-    const breakAllCheckbox = document.getElementById('break-all-boundaries-checkbox');
-    breakAllCheckbox.addEventListener('change', (e) => {
-        const shouldBreak = e.target.checked;
-
-        // Loop through all page boundary checkboxes and set their state
-        for (let i = 0; i < pageNumbers.length - 1; i++) {
-            const currentPageNum = pageNumbers[i];
-            const nextPageNum = pageNumbers[i + 1];
-            const boundaryCheckbox = document.getElementById(`page-boundary-${currentPageNum}-${nextPageNum}`);
-
-            if (boundaryCheckbox && boundaryCheckbox.checked !== shouldBreak) {
-                boundaryCheckbox.checked = shouldBreak;
-                // Trigger the change event to update the visual lines
-                boundaryCheckbox.dispatchEvent(new Event('change'));
-            }
-        }
-    });
-
-    if (suggestedPageBreaks) {
-        // The quiz layout says which boundaries fall inside a question that
-        // continues onto the next page; only break where a question starts.
-        let allBreak = true;
-        for (let i = 0; i < pageNumbers.length - 1; i++) {
-            const currentPageNum = pageNumbers[i];
-            const nextPageNum = pageNumbers[i + 1];
-            const shouldBreak = Boolean(suggestedPageBreaks[String(currentPageNum)]);
-            allBreak = allBreak && shouldBreak;
-            const boundaryCheckbox = document.getElementById(`page-boundary-${currentPageNum}-${nextPageNum}`);
-            if (boundaryCheckbox) {
-                boundaryCheckbox.checked = shouldBreak;
-                boundaryCheckbox.dispatchEvent(new Event('change'));
-            }
-        }
-        breakAllCheckbox.checked = allBreak;
+function setAlignmentPageBreak(pageNum, shouldBreak) {
+    const points = (splitPoints[pageNum] || []).filter(y => y !== 0);
+    if (shouldBreak) {
+        points.unshift(0);
+    }
+    if (points.length) {
+        splitPoints[pageNum] = points.sort((a, b) => a - b);
     } else {
-        // Default to breaking all page boundaries.
-        breakAllCheckbox.dispatchEvent(new Event('change'));
+        delete splitPoints[pageNum];
     }
 }
 
-function createPageBoundaryControl(currentPageNum, nextPageNum) {
-    const control = document.createElement('div');
-    control.style.cssText = 'background: #f3f4f6; border: 2px dashed var(--gray-300); padding: 15px; margin: 20px 0; text-align: center; border-radius: 8px;';
-
-    const label = document.createElement('label');
-    label.style.cssText = 'display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 500; color: var(--gray-800);';
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.id = `page-boundary-${currentPageNum}-${nextPageNum}`;
-    checkbox.style.cssText = 'width: 18px; height: 18px; cursor: pointer;';
-
-    const labelText = document.createElement('span');
-    labelText.textContent = `Break question at page boundary (between Page ${currentPageNum + 1} and Page ${nextPageNum + 1})`;
-
-    // Handle checkbox change
-    checkbox.addEventListener('change', (e) => {
-        if (e.target.checked) {
-            // Add split at end of current page (which is same as start of next page)
-            const pageDims = compositeData.page_dimensions[currentPageNum];
-            const pageHeight = pageDims.height;
-
-            // Add to current page at the very bottom
-            if (!splitPoints[currentPageNum]) {
-                splitPoints[currentPageNum] = [];
-            }
-
-            // Check if split already exists at page boundary
-            if (!splitPoints[currentPageNum].includes(pageHeight)) {
-                splitPoints[currentPageNum].push(pageHeight);
-                splitPoints[currentPageNum].sort((a, b) => a - b);
-
-                // Update visual lines for current page (bottom)
-                const canvas = document.getElementById(`alignment-canvas-${currentPageNum}`);
-                const canvasContainer = canvas.parentElement;
-                updateSplitLines(currentPageNum, canvasContainer, canvas);
-
-                // Also add a cosmetic split at the top of the next page (y=0)
-                if (!splitPoints[nextPageNum]) {
-                    splitPoints[nextPageNum] = [];
-                }
-                if (!splitPoints[nextPageNum].includes(0)) {
-                    splitPoints[nextPageNum].push(0);
-                    splitPoints[nextPageNum].sort((a, b) => a - b);
-
-                    // Update visual lines for next page (top)
-                    const nextCanvas = document.getElementById(`alignment-canvas-${nextPageNum}`);
-                    const nextCanvasContainer = nextCanvas.parentElement;
-                    updateSplitLines(nextPageNum, nextCanvasContainer, nextCanvas);
-                }
-            }
-        } else {
-            // Remove split at page boundary
-            const pageDims = compositeData.page_dimensions[currentPageNum];
-            const pageHeight = pageDims.height;
-
-            if (splitPoints[currentPageNum]) {
-                splitPoints[currentPageNum] = splitPoints[currentPageNum].filter(y => y !== pageHeight);
-                if (splitPoints[currentPageNum].length === 0) {
-                    delete splitPoints[currentPageNum];
-                }
-
-                // Update visual lines for current page
-                const canvas = document.getElementById(`alignment-canvas-${currentPageNum}`);
-                const canvasContainer = canvas.parentElement;
-                updateSplitLines(currentPageNum, canvasContainer, canvas);
-            }
-
-            // Also remove the split at the top of next page (y=0)
-            if (splitPoints[nextPageNum]) {
-                splitPoints[nextPageNum] = splitPoints[nextPageNum].filter(y => y !== 0);
-                if (splitPoints[nextPageNum].length === 0) {
-                    delete splitPoints[nextPageNum];
-                }
-
-                // Update visual lines for next page
-                const nextCanvas = document.getElementById(`alignment-canvas-${nextPageNum}`);
-                const nextCanvasContainer = nextCanvas.parentElement;
-                updateSplitLines(nextPageNum, nextCanvasContainer, nextCanvas);
-            }
-        }
-    });
-
-    label.appendChild(checkbox);
-    label.appendChild(labelText);
-    control.appendChild(label);
-
-    return control;
+function alignmentPageHasBreak(pageNum) {
+    return (splitPoints[pageNum] || []).includes(0);
 }
 
-function createAlignmentPageSection(pageNum, imageBase64) {
-    const section = document.createElement('div');
-    section.className = 'alignment-page-section';
-    section.style.cssText = 'margin-bottom: 20px; border: 1px solid var(--gray-200); border-radius: 8px; overflow: hidden;';
+function createAlignmentPage(pageNum, imageBase64) {
+    const page = document.createElement('div');
+    page.className = 'alignment-page';
+    page.dataset.pageNum = String(pageNum);
 
-    const header = document.createElement('div');
-    header.style.cssText = 'background: var(--primary-color); color: white; padding: 15px; font-weight: bold;';
-    header.textContent = `Page ${pageNum + 1}`;
-
-    const canvasContainer = document.createElement('div');
-    canvasContainer.style.cssText = 'position: relative; margin: 20px auto; cursor: crosshair; width: fit-content; max-width: 100%;';
-
-    const canvas = document.createElement('canvas');
-    canvas.id = `alignment-canvas-${pageNum}`;
-    canvas.style.cssText = 'display: block; border: 1px solid var(--gray-200); max-width: 100%; height: auto;';
-
-    const img = new Image();
-    img.onload = () => {
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const displayWidth = Math.min(img.width, ALIGNMENT_DEFAULT_DISPLAY_WIDTH);
-        canvasContainer.style.width = `${displayWidth}px`;
-        canvas.style.width = `${displayWidth}px`;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0);
-
-        if (splitPoints[pageNum]) {
-            updateSplitLines(pageNum, canvasContainer, canvas);
-        }
-    };
+    const img = document.createElement('img');
+    img.className = 'alignment-page-image';
+    img.alt = `Page ${pageNum + 1}`;
+    img.draggable = false;
     img.src = `data:image/png;base64,${imageBase64}`;
+    img.addEventListener('load', renderAlignmentSplits);
 
-    // Click to add split line
-    canvas.addEventListener('click', (e) => {
-        const rect = canvas.getBoundingClientRect();
-        // Get click position relative to the displayed canvas
-        const clickY = e.clientY - rect.top;
+    const label = document.createElement('div');
+    label.className = 'alignment-page-label';
+    label.textContent = `Page ${pageNum + 1}`;
 
-        // Convert from displayed canvas coordinates to actual canvas pixel coordinates
-        const canvasY = (clickY / rect.height) * canvas.height;
-
-        // Convert from canvas pixel coordinates to PDF coordinates
+    page.addEventListener('click', (e) => {
+        if (e.target.closest('.alignment-split-line')) return;
+        const rect = img.getBoundingClientRect();
         const pageDims = compositeData.page_dimensions[pageNum];
-        const pdfY = Math.round((canvasY / canvas.height) * pageDims.height);
-
-        console.log(`Click: displayY=${clickY.toFixed(1)}, canvasY=${canvasY.toFixed(1)}, pdfY=${pdfY}, canvas.height=${canvas.height}, rect.height=${rect.height.toFixed(1)}`);
-
-        addSplitLine(pageNum, pdfY, canvasContainer, canvas);
+        const pdfY = Math.round(((e.clientY - rect.top) / rect.height) * pageDims.height);
+        if (pdfY <= 0 || pdfY >= pageDims.height) return;
+        splitPoints[pageNum] = [...(splitPoints[pageNum] || []), pdfY].sort((a, b) => a - b);
+        renderAlignmentSplits();
     });
 
-    canvasContainer.appendChild(canvas);
-
-    const helpText = document.createElement('p');
-    helpText.style.cssText = 'margin: 10px 20px; color: var(--gray-700); font-size: 14px;';
-    helpText.innerHTML = `
-        <strong>Click</strong> on the composite image to add split points.<br>
-        <strong>Click</strong> a red line to remove it.
-    `;
-
-    section.appendChild(header);
-    section.appendChild(helpText);
-    section.appendChild(canvasContainer);
-
-    return section;
+    page.append(img, label);
+    return page;
 }
 
-function addSplitLine(pageNum, pdfY, container, canvas) {
-    if (!splitPoints[pageNum]) {
-        splitPoints[pageNum] = [];
+function createAlignmentSeam(pageNum) {
+    const seam = document.createElement('button');
+    seam.type = 'button';
+    seam.className = 'alignment-seam';
+    seam.dataset.pageNum = String(pageNum);
+    seam.addEventListener('click', () => {
+        setAlignmentPageBreak(pageNum, !alignmentPageHasBreak(pageNum));
+        renderAlignmentSplits();
+    });
+    return seam;
+}
+
+// Redraw every line, seam and question label from splitPoints. Lines are
+// numbered by the question they start, in reading order across all pages.
+function renderAlignmentSplits() {
+    const scroll = document.getElementById('alignment-pages-container');
+    if (!scroll || !compositeData) return;
+    scroll.querySelectorAll('.alignment-split-line').forEach(el => el.remove());
+
+    const skipFirst = document.getElementById('skip-first-region-checkbox')?.checked ?? true;
+    const lastPageBlank = document.getElementById('last-page-blank-checkbox')?.checked ?? false;
+    const pageNumbers = Object.keys(compositeData.page_dimensions)
+        .map(n => parseInt(n, 10)).sort((a, b) => a - b);
+    const lastPageNum = pageNumbers[pageNumbers.length - 1];
+
+    // The region above the first line is "region 0"; every line starts the next.
+    let regionIndex = (splitPoints[pageNumbers[0]] || []).includes(0) ? -1 : 0;
+    for (const pageNum of pageNumbers) {
+        const page = scroll.querySelector(`.alignment-page[data-page-num="${pageNum}"]`);
+        const seam = scroll.querySelector(`.alignment-seam[data-page-num="${pageNum}"]`);
+        const img = page?.querySelector('.alignment-page-image');
+        const pageDims = compositeData.page_dimensions[pageNum];
+        const skipped = lastPageBlank && pageNum === lastPageNum && pageNum > 0;
+        page?.classList.toggle('alignment-page-skipped', skipped);
+
+        for (const pdfY of [...(splitPoints[pageNum] || [])].sort((a, b) => a - b)) {
+            regionIndex += 1;
+            const questionNumber = skipFirst ? regionIndex : regionIndex + 1;
+            const name = questionNumber >= 1 ? `Q${questionNumber}` : 'Header';
+            if (pdfY === 0) {
+                if (seam) {
+                    seam.classList.add('is-break');
+                    seam.textContent = `Break — ${name} starts on page ${pageNum + 1}`;
+                    seam.title = 'Click to let the question continue across this page';
+                }
+                continue;
+            }
+            if (!page || !img || !img.complete || !img.naturalHeight) continue;
+            const line = document.createElement('div');
+            line.className = 'alignment-split-line';
+            line.style.top = `${(pdfY / pageDims.height) * 100}%`;
+            line.title = 'Click to remove this split';
+            const label = document.createElement('span');
+            label.textContent = name;
+            line.appendChild(label);
+            line.addEventListener('click', (e) => {
+                e.stopPropagation();
+                splitPoints[pageNum] = splitPoints[pageNum].filter(y => y !== pdfY);
+                if (!splitPoints[pageNum].length) delete splitPoints[pageNum];
+                renderAlignmentSplits();
+            });
+            page.appendChild(line);
+        }
+        if (seam && !alignmentPageHasBreak(pageNum)) {
+            seam.classList.remove('is-break');
+            seam.textContent = `Question continues onto page ${pageNum + 1}`;
+            seam.title = 'Click to start a new question at this page';
+        }
     }
 
-    splitPoints[pageNum].push(pdfY);
-    splitPoints[pageNum].sort((a, b) => a - b);
-
-    updateSplitLines(pageNum, container, canvas);
-}
-
-function updateSplitLines(pageNum, container, canvas) {
-    // Remove existing lines
-    container.querySelectorAll('.alignment-split-line').forEach(el => el.remove());
-
-    const pageDims = compositeData.page_dimensions[pageNum];
-    const rect = canvas.getBoundingClientRect();
-
-    (splitPoints[pageNum] || []).forEach((pdfY, idx) => {
-        // Convert from PDF coordinates to canvas pixel coordinates
-        const canvasY = (pdfY / pageDims.height) * canvas.height;
-
-        // Convert from canvas pixel coordinates to displayed canvas coordinates
-        const displayY = (canvasY / canvas.height) * rect.height;
-
-        const line = document.createElement('div');
-        line.className = 'alignment-split-line';
-        line.style.cssText = `
-            position: absolute;
-            left: 0;
-            right: 0;
-            height: 3px;
-            background: red;
-            cursor: pointer;
-            opacity: 0.7;
-            top: ${displayY}px;
-        `;
-
-        const label = document.createElement('div');
-        label.style.cssText = `
-            position: absolute;
-            right: 5px;
-            top: -20px;
-            background: red;
-            color: white;
-            padding: 2px 8px;
-            border-radius: 3px;
-            font-size: 12px;
-            pointer-events: none;
-        `;
-        label.textContent = `Split ${idx + 1}`;
-
-        // Click to remove
-        line.addEventListener('click', (e) => {
-            e.stopPropagation();
-            splitPoints[pageNum] = splitPoints[pageNum].filter(y => y !== pdfY);
-            if (splitPoints[pageNum].length === 0) {
-                delete splitPoints[pageNum];
-            }
-            updateSplitLines(pageNum, container, canvas);
-        });
-
-        line.addEventListener('mouseenter', () => {
-            line.style.opacity = '1';
-            line.style.height = '5px';
-        });
-
-        line.addEventListener('mouseleave', () => {
-            line.style.opacity = '0.7';
-            line.style.height = '3px';
-        });
-
-        line.appendChild(label);
-        container.appendChild(line);
-    });
+    const countEl = document.getElementById('alignment-question-count');
+    if (countEl) {
+        const count = calculateProblemCount(splitPoints, skipFirst, lastPageBlank);
+        countEl.textContent = `${count} question${count === 1 ? '' : 's'} per exam`;
+    }
 }
 
 // Calculate expected problem count from split points
@@ -2271,11 +2091,6 @@ function calculateProblemCount(splitPoints, skipFirstRegion, lastPageBlank) {
     // 2. Adds (last_page, page_height) at end if not present
     // 3. Each consecutive pair of splits defines one region
     // 4. If skip_first_region=True, skip the first pair
-
-    console.log('Problem count calculation:');
-    console.log('  Split points by page:', splitPoints);
-    console.log('  Skip first region:', skipFirstRegion);
-    console.log('  Last page blank:', lastPageBlank);
 
     if (!compositeData || !compositeData.page_dimensions) {
         console.warn('Missing composite dimensions; using fallback estimate.');
@@ -2346,9 +2161,6 @@ function calculateProblemCount(splitPoints, skipFirstRegion, lastPageBlank) {
     if (skipFirstRegion && regions > 0) {
         regions -= 1;
     }
-
-    console.log('  Linear splits:', linearSplits);
-    console.log('  Regions:', regions);
 
     return Math.max(1, regions);
 }
