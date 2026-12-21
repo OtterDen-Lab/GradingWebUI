@@ -3099,3 +3099,19 @@ def test_suspected_blank_review_flow(client, monkeypatch):
   assert rows[ids[3]]["graded"] == 0
   assert client.get(
     f"/api/problems/session/{session_id}/1/suspected-blanks").json()["problems"] == []
+
+
+def test_upload_timings_endpoint_lists_recent_runs(client):
+  from grading_web_ui.web_api.services import stage_timing
+
+  stage_timing.clear()
+  run_id = stage_timing.start_run("split", 42, exams=1)
+  stage_timing.record("split: render region at 150 DPI", 0.25, run_id=run_id)
+  stage_timing.finish_run(run_id)
+
+  response = client.get("/api/uploads/timings?session_id=42")
+  assert response.status_code == 200
+  runs = response.json()["runs"]
+  assert [run["session_id"] for run in runs] == [42]
+  assert runs[0]["stages"][0]["stage"] == "split: render region at 150 DPI"
+  stage_timing.clear()

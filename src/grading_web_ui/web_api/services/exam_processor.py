@@ -13,6 +13,7 @@ import logging
 import os
 import base64
 import threading
+import time
 import fitz  # PyMuPDF
 import fuzzywuzzy.fuzz
 import concurrent.futures
@@ -21,6 +22,7 @@ import json
 from grading_web_ui import ai_helper
 
 # Import QR scanner service
+from . import stage_timing
 from .qr_scanner import QRScanner, qr_matches_problem_number
 from .problem_service import ProblemService
 from .model_settings import (get_default_model,
@@ -125,11 +127,15 @@ class ExamProcessor:
       prompt += f"\n\nAdditional transcription instructions:\n{extra}"
     try:
       selection = get_default_model(self.handwriting_user_id)
+      slot_wait_started = time.perf_counter()
       with _HANDWRITING_LOAD_SLOTS:
-        response, usage = ai_helper.AI_Helper__Bifrost().query_ai(
-            prompt, attachments=[("png", image_base64)],
-            candidate_models=[selection["model_id"]], max_response_tokens=4096,
-            json_output=True)
+        stage_timing.record("split: handwriting waiting for a model slot",
+                            time.perf_counter() - slot_wait_started)
+        with stage_timing.stage("split: handwriting model call"):
+          response, usage = ai_helper.AI_Helper__Bifrost().query_ai(
+              prompt, attachments=[("png", image_base64)],
+              candidate_models=[selection["model_id"]], max_response_tokens=4096,
+              json_output=True)
       payload = json.loads(response)
       if not isinstance(payload, dict) or not isinstance(payload.get("is_blank"), bool):
         raise ValueError("invalid handwriting-analysis JSON")
@@ -226,10 +232,11 @@ class ExamProcessor:
         log.info("  Skipping AI name extraction (manual matching)")
       else:
         # Extract name
-        approximate_name, name_image = self.extract_name(
-          pdf_path,
-          student_names=[s["name"] for s in unmatched_students]
-        )
+        with stage_timing.stage("split: AI name extraction (per exam)"):
+          approximate_name, name_image = self.extract_name(
+            pdf_path,
+            student_names=[s["name"] for s in unmatched_students]
+          )
         log.info(f"  Extracted name: {approximate_name}")
       
         # Find suggested match
@@ -245,14 +252,15 @@ class ExamProcessor:
           step_increment=step_increment
         )
 
-      pdf_data, problems = self.redact_and_extract_regions(
-        pdf_path,
-        consensus_break_points,
-        page_transforms=(page_transforms_by_file or {}).get(pdf_path),
-        skip_first_region=skip_first_region,
-        last_page_blank=last_page_blank,
-        message_callback=report_prescan
-      )
+      with stage_timing.stage("split: regions + QR + handwriting (per exam)"):
+        pdf_data, problems = self.redact_and_extract_regions(
+          pdf_path,
+          consensus_break_points,
+          page_transforms=(page_transforms_by_file or {}).get(pdf_path),
+          skip_first_region=skip_first_region,
+          last_page_blank=last_page_blank,
+          message_callback=report_prescan
+        )
       
       auto_matched_student = None
       if suggested_match and match_confidence >= NAME_SIMILARITY_THRESHOLD:
@@ -677,13 +685,16 @@ class ExamProcessor:
             # quiz template says where the code is, else the 150 DPI region.
             # Both get the 2x/4x LANCZOS upscale that dense printed codes need;
             # it is cheap here because neither image is a large render.
-            qr_data = scan_layout_qr(local_doc, problem_num)
+            with stage_timing.stage("split: QR layout-crop decode"):
+              qr_data = scan_layout_qr(local_doc, problem_num)
             if qr_data is None:
-              qr_data = self.qr_scanner.scan_qr_from_pil_image(base_image, upscale=True)
+              with stage_timing.stage("split: QR whole-region decode (no layout hit)"):
+                qr_data = self.qr_scanner.scan_qr_from_pil_image(base_image, upscale=True)
           else:
-            image = render_region(local_doc, region, dpi)
-            qr_data = self.qr_scanner.scan_qr_from_pil_image(image, upscale=False)
-            del image
+            with stage_timing.stage(f"split: QR step-up retry at {dpi} DPI"):
+              image = render_region(local_doc, region, dpi)
+              qr_data = self.qr_scanner.scan_qr_from_pil_image(image, upscale=False)
+              del image
           if qr_data and not qr_matches_problem_number(qr_data, problem_num):
             log.warning(
               "Pre-scan problem %s: ignoring QR payload for question %s",
@@ -719,24 +730,36 @@ class ExamProcessor:
       # requests only wait on the model server, so idle threads are cheap.
       with concurrent.futures.ThreadPoolExecutor(
           max_workers=HANDWRITING_LOAD_CONCURRENCY) as handwriting_executor:
+       timing_run = stage_timing.current_run()
+
+       def analyze_in_run(image_base64):
+        with stage_timing.use_run(timing_run):
+          return self._analyze_handwriting_crop(image_base64)
+
        def scan_with_handwriting(region):
+        with stage_timing.use_run(timing_run):
+          return _scan_with_handwriting(region)
+
+       def _scan_with_handwriting(region):
         problem_num = region[0]
         local_doc = fitz.open(str(pdf_path))
         try:
-          base_image = render_region(local_doc, region, 150)
+          with stage_timing.stage("split: render region at 150 DPI"):
+            base_image = render_region(local_doc, region, 150)
           region_height = base_image.height
           handwriting_future = None
           if self.handwriting_analysis_enabled and self.handwriting_user_id is not None:
-            handwriting_future = handwriting_executor.submit(
-              self._analyze_handwriting_crop,
-              self.problem_service.image_to_base64_png(base_image))
+            with stage_timing.stage("split: encode region PNG for model"):
+              encoded = self.problem_service.image_to_base64_png(base_image)
+            handwriting_future = handwriting_executor.submit(analyze_in_run, encoded)
           qr_data = scan_region(region, local_doc, base_image)
           del base_image
         finally:
           local_doc.close()
         # Keep the two operations paired: a region is not complete until both
         # its QR decode and its handwriting analysis have completed.
-        handwriting = handwriting_future.result() if handwriting_future else None
+        with stage_timing.stage("split: region worker idle, waiting on handwriting"):
+          handwriting = handwriting_future.result() if handwriting_future else None
         return problem_num, qr_data, handwriting, region_height
        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = [executor.submit(scan_with_handwriting, region) for region in regions]

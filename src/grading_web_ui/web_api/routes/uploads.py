@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from typing import List, Dict, Optional, Any
 from pydantic import BaseModel
 import tempfile
+import time
 import zipfile
 import hashlib
 import os
@@ -39,6 +40,7 @@ from ..services.scan_layout import (
   has_scan_layout, regenerate_scan_layout)
 from ..services.exam_processor import ExamProcessor, PRESCAN_DPI_STEPS, NAME_SIMILARITY_THRESHOLD
 from ..services.qr_scanner import QRScanner
+from ..services import stage_timing
 from lms_interface.canvas_interface import CanvasInterface
 from ..services.canvas_credentials import canvas_error_message, create_canvas_interface
 from ..repositories import SessionRepository, SubmissionRepository, ProblemMetadataRepository, ProblemRepository
@@ -407,6 +409,24 @@ def apply_uploaded_quiz_yaml_metadata(session_data: Dict[str, Any],
   session_data[QUIZ_YAML_IDS_KEY] = uploaded_yaml["yaml_ids"]
   session_data[QUIZ_YAML_DOC_COUNT_KEY] = uploaded_yaml["doc_count"]
   session_data[QUIZ_YAML_UPLOADED_AT_KEY] = uploaded_yaml["uploaded_at"]
+
+
+@router.get("/timings")
+async def get_upload_timings(
+  session_id: Optional[int] = None,
+  limit: int = 5,
+  current_user: dict = Depends(require_instructor)
+):
+  """Where recent alignment and splitting runs spent their time.
+
+  Each stage reports busy seconds summed across worker threads, call count,
+  mean and max. Phase stages (wall_seconds set) are elapsed time. Compare a
+  stage's busy time against its phase's wall time times its worker count to
+  see whether it is what the phase waits on. In memory only: restarting the
+  server clears it.
+  """
+  return {"runs": stage_timing.snapshot(session_id=session_id,
+                                        limit=max(1, min(limit, 20)))}
 
 
 @router.get("/{session_id}/upload-stream")
@@ -1035,8 +1055,17 @@ async def prepare_alignment(
     )
 
   def build_alignment_assets():
+    run_id = stage_timing.start_run(
+      "alignment", session_id, exams=len(file_paths))
+    try:
+      return _build_alignment_assets(run_id)
+    finally:
+      stage_timing.finish_run(run_id)
+
+  def _build_alignment_assets(run_id):
     send_progress("Reading quiz scan layout...", 0, 1)
-    layout_yaml = _session_layout_yaml(session_data)
+    with stage_timing.stage("alignment: read/regenerate scan layout", wall=True):
+      layout_yaml = _session_layout_yaml(session_data)
     layout_qr_boxes = qr_regions_by_question(layout_yaml)
     qr_positions = None
     total_qr_steps = 0
@@ -1075,21 +1104,26 @@ async def prepare_alignment(
               total_steps
             )
 
-          positions = qr_scanner.scan_qr_positions_from_pdf(
-            pdf_path,
-            dpi_steps=qr_scan_dpi_steps,
-            progress_callback=page_progress,
-            max_workers=per_file_workers
-          )
-          if layout_qr_boxes:
-            added = qr_scanner.fill_missing_positions_from_layout(
-              pdf_path, positions, layout_qr_boxes)
+          with stage_timing.use_run(run_id):
+            with stage_timing.stage("alignment: QR position scan (per exam)"):
+              positions = qr_scanner.scan_qr_positions_from_pdf(
+                pdf_path,
+                dpi_steps=qr_scan_dpi_steps,
+                progress_callback=page_progress,
+                max_workers=per_file_workers
+              )
+            added = 0
+            if layout_qr_boxes:
+              with stage_timing.stage("alignment: layout QR rescan (per exam)"):
+                added = qr_scanner.fill_missing_positions_from_layout(
+                  pdf_path, positions, layout_qr_boxes)
             if added:
               log.info("Layout rescan found %d more QR code(s) in %s",
                        added, pdf_path.name)
           return pdf_path, positions
 
         max_workers = min(4, total_files, os.cpu_count() or 1)
+        qr_phase_started = time.perf_counter()
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
           futures = [
             executor.submit(scan_file, index, pdf_path)
@@ -1098,6 +1132,9 @@ async def prepare_alignment(
           for future in concurrent.futures.as_completed(futures):
             pdf_path, positions = future.result()
             qr_positions[pdf_path] = positions
+        stage_timing.record(
+          f"alignment: QR scan phase ({max_workers} workers)",
+          time.perf_counter() - qr_phase_started, run_id=run_id, wall=True)
     else:
       max_pages = 1
       total_qr_steps = 0
@@ -1119,12 +1156,15 @@ async def prepare_alignment(
         total_steps
       )
 
-    composites, dimensions, transforms_by_file = alignment_service.create_composite_images(
-      file_paths,
-      qr_positions_by_file=qr_positions,
-      progress_callback=composite_progress,
-      qr_layout=layout_qr_boxes
-    )
+    with stage_timing.stage("alignment: composite phase", wall=True):
+      composites, dimensions, transforms_by_file = alignment_service.create_composite_images(
+        file_paths,
+        qr_positions_by_file=qr_positions,
+        progress_callback=composite_progress,
+        qr_layout=layout_qr_boxes,
+        timing_run=run_id
+      )
+    split_started = time.perf_counter()
     split_plan = layout_split_plan(question_layouts(layout_yaml))
     if split_plan:
       log.info("Suggesting split points from the quiz scan layout: page breaks %s",
@@ -1140,6 +1180,8 @@ async def prepare_alignment(
         qr_positions_by_file=qr_positions,
         transforms_by_file=transforms_by_file
       )
+    stage_timing.record("alignment: suggest split points",
+                        time.perf_counter() - split_started, run_id=run_id, wall=True)
     return (composites, dimensions, transforms_by_file, suggested_split_points,
             suggested_page_breaks)
 
@@ -1741,21 +1783,28 @@ async def process_exam_splits(
       log.info("Using quiz scan layout for QR pre-scan (%d questions)",
                len(processor.qr_layout))
     loop = asyncio.get_event_loop()
-    matched, unmatched = await loop.run_in_executor(
-      None,
-      lambda: processor.process_exams(
-        input_files=file_paths_to_process,
-        canvas_students=[],
-        progress_callback=update_progress,
-        document_id_offset=0,
-        file_metadata=file_metadata,
-        page_transforms_by_file=page_transforms_by_file,
-        manual_split_points=manual_split_points,
-        skip_first_region=skip_first_region,
-        last_page_blank=last_page_blank,
-        skip_name_extraction=True,
-        mock_roster=False
-      ))
+    split_run = stage_timing.start_run(
+      "split", session_id, exams=len(file_paths_to_process))
+
+    def process_with_timing():
+      with stage_timing.use_run(split_run):
+        with stage_timing.stage("split: process exams phase", wall=True):
+          return processor.process_exams(
+            input_files=file_paths_to_process,
+            canvas_students=[],
+            progress_callback=update_progress,
+            document_id_offset=0,
+            file_metadata=file_metadata,
+            page_transforms_by_file=page_transforms_by_file,
+            manual_split_points=manual_split_points,
+            skip_first_region=skip_first_region,
+            last_page_blank=last_page_blank,
+            skip_name_extraction=True,
+            mock_roster=False
+          )
+
+    matched, unmatched = await loop.run_in_executor(None, process_with_timing)
+    save_started = time.perf_counter()
 
     metadata_repo = ProblemMetadataRepository()
     problem_max_points = metadata_repo.get_all_max_points(session_id)
@@ -1836,6 +1885,9 @@ async def process_exam_splits(
       # Do not mark the session ready until optional load-time AI analysis has
       # populated the same cached fields used by the manual batch action.
 
+    stage_timing.record("split: save submissions/problems to DB",
+                        time.perf_counter() - save_started, run_id=split_run, wall=True)
+
     if _parse_bool_value(
         session_data.get(LLM_BLANK_DETECTION_ENABLED_KEY), default=True):
       analysis_user_id = session_data.get("canvas_credential_user_id")
@@ -1851,10 +1903,17 @@ async def process_exam_splits(
           session_repo.update_status(
             session_id, SessionStatus.PREPROCESSING,
             "Analyzing handwriting for AI blank detection...")
-          await asyncio.to_thread(
-            _batch_decipher_handwriting, analysis_job_id, analysis_problem_ids,
-            "default", int(analysis_user_id), False)
+          def batch_with_timing():
+            with stage_timing.use_run(split_run):
+              with stage_timing.stage(
+                  f"split: follow-up handwriting batch ({len(analysis_problem_ids)} responses)",
+                  wall=True):
+                _batch_decipher_handwriting(
+                  analysis_job_id, analysis_problem_ids, "default",
+                  int(analysis_user_id), False)
+          await asyncio.to_thread(batch_with_timing)
 
+    stage_timing.finish_run(split_run)
     session_repo.update_status(session_id, SessionStatus.READY)
     await sse.send_event(
       stream_id, "complete", {
@@ -1865,6 +1924,7 @@ async def process_exam_splits(
       })
 
   except Exception as e:
+    stage_timing.finish_run(locals().get("split_run"))
     log.error(f"Error splitting exams: {e}", exc_info=True)
     await sse.send_event(stream_id, "error", {
       "error": str(e),

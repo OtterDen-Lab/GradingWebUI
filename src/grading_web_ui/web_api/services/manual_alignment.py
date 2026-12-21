@@ -3,6 +3,7 @@ Manual alignment service - creates composite images and handles user-defined spl
 """
 from typing import List, Dict, Optional, Tuple
 import math
+import time
 import os
 import concurrent.futures
 from pathlib import Path
@@ -12,6 +13,8 @@ import numpy as np
 from PIL import Image
 import io
 import fitz
+
+from . import stage_timing
 
 log = logging.getLogger(__name__)
 
@@ -419,7 +422,8 @@ class ManualAlignmentService:
       alpha: float = 0.3,
       qr_positions_by_file: Optional[Dict[Path, Dict[int, List[Dict]]]] = None,
       progress_callback: Optional[callable] = None,
-      qr_layout: Optional[Dict[int, List[Dict[str, float]]]] = None
+      qr_layout: Optional[Dict[int, List[Dict[str, float]]]] = None,
+      timing_run: Optional[str] = None
   ) -> tuple[Dict[int, str], Dict[int, tuple[int, int]], Dict[Path, Dict[int, Dict]]]:
     """
         Create composite overlay images for each page number across all exams.
@@ -472,9 +476,11 @@ class ManualAlignmentService:
     completed = 0
 
     def build(page_num: int):
-      return page_num, self._build_page_composite(
-        page_num, input_files, target_dimensions, qr_positions_by_file,
-        alpha, output_dir, qr_layout)
+      with stage_timing.use_run(timing_run):
+        with stage_timing.stage("alignment: composite page (per page)"):
+          return page_num, self._build_page_composite(
+            page_num, input_files, target_dimensions, qr_positions_by_file,
+            alpha, output_dir, qr_layout)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
       for page_num, result in executor.map(build, range(max_pages)):
@@ -520,6 +526,7 @@ class ManualAlignmentService:
               (box["left"] + box["right"]) / 2.0 * target_dimensions[0],
               (box["top"] + box["bottom"]) / 2.0 * target_dimensions[1])
 
+    anchors_started = time.perf_counter()
     page_entries = []
     for pdf_path in input_files:
       try:
@@ -599,6 +606,8 @@ class ManualAlignmentService:
                         for number, (x, y) in layout_targets.items()}
 
     shifts, mode = _plan_page_shifts(page_entries, layout_targets)
+    stage_timing.record("alignment: composite page anchors/shifts",
+                        time.perf_counter() - anchors_started)
     log.info("Alignment page %s: %s; %d/%d exams shifted", page_num + 1, mode,
              sum(1 for shift in shifts if shift is not None), len(page_entries))
     shifts = [shift or (0.0, 0.0) for shift in shifts]
@@ -650,6 +659,7 @@ class ManualAlignmentService:
           img = padded
         yield img
 
+    blend_started = time.perf_counter()
     composite = self._create_overlay_composite(
       aligned_images(),
       alpha,
@@ -658,6 +668,9 @@ class ManualAlignmentService:
       image_size=(max_width, max_height)
     )
     del page_entries
+    stage_timing.record("alignment: composite page render+blend",
+                        time.perf_counter() - blend_started)
+    encode_started = time.perf_counter()
 
     # Convert to base64 or save to file
     if output_dir:
@@ -669,6 +682,8 @@ class ManualAlignmentService:
       buffer = io.BytesIO()
       composite.save(buffer, format='PNG')
       encoded = base64.b64encode(buffer.getvalue()).decode('utf-8')
+    stage_timing.record("alignment: composite page PNG encode",
+                        time.perf_counter() - encode_started)
     return encoded, composite.size, page_transforms
 
   def _get_target_dimensions(

@@ -38,6 +38,7 @@ from ..services.model_settings import (
   get_default_model,
 )
 from ..services import model_latency
+from ..services import stage_timing
 
 from grading_web_ui import ai_helper
 
@@ -1382,7 +1383,8 @@ def _decipher_handwriting(problem_id: int, model: str, user_id: int,
     }
 
   # Get image data (extract from PDF if needed)
-  image_base64 = get_problem_image_data(problem, submission_repo)
+  with stage_timing.stage("handwriting batch: render response image"):
+    image_base64 = get_problem_image_data(problem, submission_repo)
 
   query = BUILT_IN_TRANSCRIPTION_INSTRUCTIONS
   additional_instructions = get_transcription_additional_instructions(
@@ -1410,10 +1412,11 @@ def _decipher_handwriting(problem_id: int, model: str, user_id: int,
     timing_start = perf_counter()
     timing_provider = "bifrost"
     timing_model = selection["model_id"]
-    transcription, usage = ai.query_ai(
-      query, attachments=[("png", image_base64)],
-      candidate_models=[selection["model_id"]],
-      max_response_tokens=_HANDWRITING_MAX_RESPONSE_TOKENS, json_output=True)
+    with stage_timing.stage("handwriting batch: model call"):
+      transcription, usage = ai.query_ai(
+        query, attachments=[("png", image_base64)],
+        candidate_models=[selection["model_id"]],
+        max_response_tokens=_HANDWRITING_MAX_RESPONSE_TOKENS, json_output=True)
     timing_model = usage.get("model", timing_model)
     model_name = f"Bifrost ({usage.get('model', selection['model_id'])})"
 
@@ -1431,9 +1434,14 @@ def _decipher_handwriting(problem_id: int, model: str, user_id: int,
     # includes printed question material, which can distort semantic judgment.
     def query_followup(prompt: str, attachments: list[tuple[str, str]],
                        max_tokens: int, json_output: bool = False) -> str:
-      response_text, _ = ai.query_ai(
-        prompt, attachments=attachments, max_response_tokens=max_tokens,
-        candidate_models=[selection["model_id"]], json_output=json_output)
+      # Image attachments here are the one-time question extraction; text-only
+      # calls are the per-response relevance classifier.
+      label = ("handwriting batch: question-text extraction (vision)" if attachments
+               else "handwriting batch: relevance classifier (text)")
+      with stage_timing.stage(label):
+        response_text, _ = ai.query_ai(
+          prompt, attachments=attachments, max_response_tokens=max_tokens,
+          candidate_models=[selection["model_id"]], json_output=json_output)
       return response_text.strip()
 
     is_relevant = None
@@ -1529,7 +1537,13 @@ def _batch_decipher_handwriting(job_id: str, problem_ids: list[int], model: str,
   with _handwriting_jobs_lock:
     _handwriting_jobs[job_id]["status"] = "running"
 
+  timing_run = stage_timing.current_run()
+
   def process(problem_id: int) -> None:
+    with stage_timing.use_run(timing_run):
+      _process(problem_id)
+
+  def _process(problem_id: int) -> None:
     result = None
     last_error = None
     # Transient provider and JSON-format failures are common enough to warrant
