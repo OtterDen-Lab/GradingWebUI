@@ -1521,13 +1521,20 @@ body.role-ta .instructor-only {
 
 /* Bulk blank review dialog */
 .blank-review-grid {
-    flex: 1;
+    /* Fill the dialog and scroll; min-height: 0 lets this flex child shrink
+       below its content instead of squeezing the tiles. */
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(var(--blank-tile-width, 280px), 1fr));
-    gap: 10px;
-    align-content: start;
     padding: 2px;
+}
+
+/* Masonry-style columns: tiles keep their natural height and stack tightly.
+   They live in an inner block of natural height so the outer grid scrolls
+   vertically instead of the columns overflowing sideways. */
+.blank-review-columns {
+    column-count: var(--blank-columns, 4);
+    column-gap: 10px;
 }
 
 .blank-review-tile {
@@ -1539,11 +1546,18 @@ body.role-ta .instructor-only {
     padding: 0;
     text-align: left;
     overflow: hidden;
+    /* Always the full response: never clipped to the row or dialog height. */
+    display: block;
+    width: 100%;
+    margin: 0 0 10px;
+    break-inside: avoid;
 }
 
 .blank-review-tile img {
     display: block;
     width: 100%;
+    height: auto;
+    max-height: none;
     min-height: 60px;
     background: white;
 }

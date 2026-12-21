@@ -30,6 +30,9 @@ function toggleBlankReviewTile(item, tile) {
 
 function renderBlankReviewGrid() {
     blankReviewGrid.innerHTML = '';
+    const columns = document.createElement('div');
+    columns.className = 'blank-review-columns';
+    blankReviewGrid.append(columns);
     for (const item of blankReviewItems) {
         const tile = document.createElement('button');
         tile.type = 'button';
@@ -45,7 +48,7 @@ function renderBlankReviewGrid() {
         label.textContent = 'Blank';
         tile.append(img, label);
         tile.addEventListener('click', () => toggleBlankReviewTile(item, tile));
-        blankReviewGrid.append(tile);
+        columns.append(tile);
     }
     updateBlankReviewSummary();
 }
@@ -125,9 +128,24 @@ async function applyBlankReview() {
     }
 }
 
-blankReviewSize.addEventListener('input', () => {
-    blankReviewGrid.style.setProperty('--blank-tile-width', `${blankReviewSize.value}px`);
-});
+const blankReviewColumnsLabel = document.getElementById('blank-review-columns-label');
+function applyBlankReviewColumns() {
+    blankReviewGrid.style.setProperty('--blank-columns', blankReviewSize.value);
+    blankReviewColumnsLabel.textContent = blankReviewSize.value;
+    try {
+        localStorage.setItem('blankReviewColumns', blankReviewSize.value);
+    } catch (error) {
+        // Storage can be unavailable (private mode); the slider still works.
+    }
+}
+try {
+    const savedColumns = localStorage.getItem('blankReviewColumns');
+    if (savedColumns) blankReviewSize.value = savedColumns;
+} catch (error) {
+    // Ignore unavailable storage.
+}
+applyBlankReviewColumns();
+blankReviewSize.addEventListener('input', applyBlankReviewColumns);
 confirmBlanksBtn.addEventListener('click', openBlankReviewDialog);
 blankReviewCancel.addEventListener('click', closeBlankReviewDialog);
 blankReviewApply.addEventListener('click', applyBlankReview);
