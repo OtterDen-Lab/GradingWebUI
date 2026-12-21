@@ -7,7 +7,7 @@ This service handles:
 - Page shuffling and redaction
 """
 from types import SimpleNamespace
-from typing import List, Tuple, Optional, Dict
+from typing import Callable, List, Tuple, Optional, Dict
 from pathlib import Path
 import logging
 import os
@@ -51,6 +51,72 @@ def _env_int(name: str, default: int) -> int:
 # rest stays free for graders clicking "Decipher" or running "Analyze All".
 HANDWRITING_LOAD_CONCURRENCY = _env_int("HANDWRITING_LOAD_CONCURRENCY", 4)
 _HANDWRITING_LOAD_SLOTS = threading.BoundedSemaphore(HANDWRITING_LOAD_CONCURRENCY)
+
+
+# Encoded crops allowed to wait for a model slot before region workers pause;
+# bounds memory when splitting outpaces the model.
+HANDWRITING_QUEUE_DEPTH = _env_int("HANDWRITING_QUEUE_DEPTH", 32)
+
+
+class _HandwritingQueue:
+  """Upload-wide pool for load-time handwriting requests.
+
+  Region workers submit a crop and move on; the result is written onto the
+  problem when it arrives (attach_all waits for the stragglers). The shared
+  _HANDWRITING_LOAD_SLOTS cap still limits requests across all uploads.
+  """
+
+  def __init__(self, analyze: Callable[[str], Optional[dict]]):
+    self._analyze = analyze
+    self._executor = concurrent.futures.ThreadPoolExecutor(
+      max_workers=HANDWRITING_LOAD_CONCURRENCY,
+      thread_name_prefix="handwriting-load")
+    self._space = threading.BoundedSemaphore(HANDWRITING_QUEUE_DEPTH)
+    self._lock = threading.Lock()
+    self._pending: List[tuple] = []
+    self._timing_run = stage_timing.current_run()
+
+  def submit(self, image_base64: str,
+             on_done: Optional[Callable[[], None]] = None
+             ) -> concurrent.futures.Future:
+    with stage_timing.stage("split: handwriting queue full, region worker paused"):
+      self._space.acquire()
+    timing_run = stage_timing.current_run() or self._timing_run
+
+    def run():
+      try:
+        with stage_timing.use_run(timing_run):
+          return self._analyze(image_base64)
+      finally:
+        self._space.release()
+        if on_done:
+          try:
+            on_done()
+          except Exception as error:
+            log.debug("Handwriting progress callback failed: %s", error)
+
+    return self._executor.submit(run)
+
+  def attach_later(self, future: concurrent.futures.Future, problem) -> None:
+    with self._lock:
+      self._pending.append((future, problem))
+
+  def attach_all(self) -> None:
+    with self._lock:
+      pending, self._pending = self._pending, []
+    for future, problem in pending:
+      _apply_handwriting(problem, future.result())
+
+  def shutdown(self) -> None:
+    self._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _apply_handwriting(problem, handwriting: Optional[dict]) -> None:
+  if handwriting:
+    problem.transcription = handwriting["transcription"]
+    problem.transcription_model = handwriting["model"]
+    problem.transcription_is_blank = handwriting["is_blank"]
+    problem.transcription_is_relevant = handwriting["is_relevant"]
 
 
 class ExamProcessor:
@@ -198,7 +264,44 @@ class ExamProcessor:
     matched_submissions = []
     unmatched_submissions = []
     unmatched_students = canvas_students.copy()
-    
+
+    # Handwriting requests from every exam share one pool, so the model
+    # server sees a steady stream instead of draining to zero at the end of
+    # each exam. Results are attached to the problems once all are back.
+    handwriting_queue = None
+    if self.handwriting_analysis_enabled and self.handwriting_user_id is not None:
+      handwriting_queue = _HandwritingQueue(self._analyze_handwriting_crop)
+    try:
+      self._process_exam_files(
+        input_files, progress_callback, document_id_offset, file_metadata,
+        page_transforms_by_file, consensus_break_points, skip_first_region,
+        last_page_blank, skip_name_extraction, mock_roster, unmatched_students,
+        page_mappings_by_submission, matched_submissions, unmatched_submissions,
+        handwriting_queue)
+      if handwriting_queue:
+        self._report_progress(
+          progress_callback, len(input_files),
+          len(matched_submissions),
+          "Waiting for remaining handwriting analysis...", step_increment=0)
+        with stage_timing.stage("split: waiting for queued handwriting after splitting",
+                                wall=True):
+          handwriting_queue.attach_all()
+    finally:
+      if handwriting_queue:
+        handwriting_queue.shutdown()
+
+    log.info(
+      f"Matched: {len(matched_submissions)}, Unmatched: {len(unmatched_submissions)}"
+    )
+    return matched_submissions, unmatched_submissions
+
+  def _process_exam_files(self, input_files, progress_callback, document_id_offset,
+                          file_metadata, page_transforms_by_file,
+                          consensus_break_points, skip_first_region,
+                          last_page_blank, skip_name_extraction, mock_roster,
+                          unmatched_students, page_mappings_by_submission,
+                          matched_submissions, unmatched_submissions,
+                          handwriting_queue):
     for index, pdf_path in enumerate(input_files):
       document_id = index + document_id_offset
       log.info(
@@ -259,7 +362,8 @@ class ExamProcessor:
           page_transforms=(page_transforms_by_file or {}).get(pdf_path),
           skip_first_region=skip_first_region,
           last_page_blank=last_page_blank,
-          message_callback=report_prescan
+          message_callback=report_prescan,
+          handwriting_queue=handwriting_queue
         )
       
       auto_matched_student = None
@@ -297,11 +401,6 @@ class ExamProcessor:
     
     # Blank detection is handled by AI handwriting analysis; the
     # template-diff heuristic proved unreliable and is no longer applied.
-    
-    log.info(
-      f"Matched: {len(matched_submissions)}, Unmatched: {len(unmatched_submissions)}"
-    )
-    return matched_submissions, unmatched_submissions
   
   def _report_progress(
     self,
@@ -469,7 +568,9 @@ class ExamProcessor:
       page_transforms: Optional[Dict] = None,
       skip_first_region: bool = True,
       last_page_blank: bool = False,
-      message_callback: Optional[callable] = None) -> Tuple[str, List[ProblemDTO]]:
+      message_callback: Optional[callable] = None,
+      handwriting_queue: Optional["_HandwritingQueue"] = None
+  ) -> Tuple[str, List[ProblemDTO]]:
     """
         Redact names and extract problem regions using manual split points.
         Returns PDF data once and region metadata for each problem.
@@ -493,6 +594,12 @@ class ExamProcessor:
         """
     # IMPORTANT: Open PDF TWICE - once for QR scanning (unredacted), once for final output (redacted)
     # This ensures QR codes on the first page aren't covered by the name redaction box
+    owns_queue = False
+    if (handwriting_queue is None and self.handwriting_analysis_enabled
+        and self.handwriting_user_id is not None):
+      # Direct callers get a private queue drained before returning.
+      handwriting_queue = _HandwritingQueue(self._analyze_handwriting_crop)
+      owns_queue = True
     pdf_document_original = fitz.open(str(pdf_path))
     pdf_document = fitz.open(str(pdf_path))
     total_pages = pdf_document.page_count
@@ -722,25 +829,16 @@ class ExamProcessor:
             break
         return qr_data
 
-      # Region workers mostly wait on Bifrost (handwriting) or on the bounded
-      # QR decode slots, so a few threads are enough; more only adds large
-      # renders held in memory at the same time.
+      # Region workers only render, encode and decode QR codes (handwriting
+      # goes to the upload-wide queue), so they are CPU bound.
       max_workers = min(4, os.cpu_count() or 1)
-      # Sized to the shared cap so one upload can use all of its slots; the
-      # requests only wait on the model server, so idle threads are cheap.
-      with concurrent.futures.ThreadPoolExecutor(
-          max_workers=HANDWRITING_LOAD_CONCURRENCY) as handwriting_executor:
-       timing_run = stage_timing.current_run()
+      timing_run = stage_timing.current_run()
 
-       def analyze_in_run(image_base64):
-        with stage_timing.use_run(timing_run):
-          return self._analyze_handwriting_crop(image_base64)
-
-       def scan_with_handwriting(region):
+      def scan_with_handwriting(region):
         with stage_timing.use_run(timing_run):
           return _scan_with_handwriting(region)
 
-       def _scan_with_handwriting(region):
+      def _scan_with_handwriting(region):
         problem_num = region[0]
         local_doc = fitz.open(str(pdf_path))
         try:
@@ -751,17 +849,19 @@ class ExamProcessor:
           if self.handwriting_analysis_enabled and self.handwriting_user_id is not None:
             with stage_timing.stage("split: encode region PNG for model"):
               encoded = self.problem_service.image_to_base64_png(base_image)
-            handwriting_future = handwriting_executor.submit(analyze_in_run, encoded)
+            handwriting_future = handwriting_queue.submit(
+              encoded, on_done=lambda: safe_message(
+                f"Handwriting analysis complete for problem {problem_num}",
+                step_increment=1))
+            del encoded
           qr_data = scan_region(region, local_doc, base_image)
           del base_image
         finally:
           local_doc.close()
-        # Keep the two operations paired: a region is not complete until both
-        # its QR decode and its handwriting analysis have completed.
-        with stage_timing.stage("split: region worker idle, waiting on handwriting"):
-          handwriting = handwriting_future.result() if handwriting_future else None
-        return problem_num, qr_data, handwriting, region_height
-       with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # The handwriting result is attached to the problem once it arrives;
+        # this worker moves straight on to the next region.
+        return problem_num, qr_data, handwriting_future, region_height
+      with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = [executor.submit(scan_with_handwriting, region) for region in regions]
         for future in concurrent.futures.as_completed(futures):
           problem_num, qr_data, handwriting, region_height = future.result()
@@ -866,22 +966,25 @@ class ExamProcessor:
         qr_encrypted_data=qr_encrypted_data
       )
 
-      handwriting = handwriting_by_problem.get(problem_number)
-      if self.handwriting_analysis_enabled:
-        if message_callback:
-          safe_message(
-            f"Handwriting analysis complete for problem {problem_number}/{total_regions}",
-            step_increment=1)
-        if handwriting:
-          problem.transcription = handwriting["transcription"]
-          problem.transcription_model = handwriting["model"]
-          problem.transcription_is_blank = handwriting["is_blank"]
-          problem.transcription_is_relevant = handwriting["is_relevant"]
+      handwriting_future = handwriting_by_problem.get(problem_number)
+      if handwriting_future is not None:
+        handwriting_queue.attach_later(handwriting_future, problem)
+      elif self.handwriting_analysis_enabled and message_callback:
+        # No request was made for this region (QR pre-scan disabled);
+        # keep the progress total consistent.
+        safe_message(
+          f"Handwriting analysis complete for problem {problem_number}/{total_regions}",
+          step_increment=1)
 
       problems.append(problem)
       problem_number += 1
 
     pdf_document.close()
 
+    if owns_queue:
+      try:
+        handwriting_queue.attach_all()
+      finally:
+        handwriting_queue.shutdown()
 
     return pdf_base64, problems

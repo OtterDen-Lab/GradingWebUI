@@ -380,3 +380,77 @@ def test_layout_split_plan_keeps_extra_pages_open_with_a_legacy_question():
   assert 2 not in plan["page_breaks"]
 
   assert layout_split_plan({1: {"regions": [], "qr_regions": []}}) is None
+
+
+def test_handwriting_requests_overlap_across_exams(tmp_path, monkeypatch):
+  """One slow handwriting call must not hold up splitting the next exam, and
+  every result still lands on its own problem."""
+  import threading
+  import time
+
+  from grading_web_ui.web_api.services import exam_processor as module
+
+  active = {"now": 0, "peak": 0}
+  lock = threading.Lock()
+  release_slow = threading.Event()
+
+  def fake_analyze(self, image_base64):
+    with lock:
+      active["now"] += 1
+      active["peak"] = max(active["peak"], active["now"])
+      active["calls"] = active.get("calls", 0) + 1
+      first = active["calls"] == 1
+    if first:
+      release_slow.wait(20)  # the "43 second" straggler
+    else:
+      time.sleep(0.02)
+    with lock:
+      active["now"] -= 1
+    return {"transcription": f"t-{len(image_base64)}", "model": "m",
+            "is_blank": False, "is_relevant": True}
+
+  monkeypatch.setattr(ExamProcessor, "_analyze_handwriting_crop", fake_analyze)
+  processor = ExamProcessor(qr_prescan_dpi_steps=[150],
+                            handwriting_analysis_enabled=True,
+                            handwriting_user_id=1)
+  processor.qr_scanner.available = True
+  monkeypatch.setattr(processor.qr_scanner, "scan_qr_from_pil_image",
+                      lambda image, upscale=True: None)
+  exams = []
+  for index in range(3):
+    path = tmp_path / f"exam{index}.pdf"
+    document = fitz.open()
+    document.new_page(width=612, height=792)
+    document.save(path)
+    document.close()
+    exams.append(path)
+
+  split_done = threading.Event()
+  original = processor.redact_and_extract_regions
+  calls = []
+
+  def tracking(*args, **kwargs):
+    result = original(*args, **kwargs)
+    calls.append(args[0])
+    if len(calls) == len(exams):
+      split_done.set()
+    return result
+
+  monkeypatch.setattr(processor, "redact_and_extract_regions", tracking)
+  outcome = {}
+  worker = threading.Thread(target=lambda: outcome.setdefault(
+    "result", processor.process_exams(
+      exams, [], manual_split_points={0: [400]}, skip_first_region=False,
+      skip_name_extraction=True)))
+  worker.start()
+  # All three exams finish splitting while the first request is still stuck.
+  assert split_done.wait(15)
+  assert worker.is_alive()
+  release_slow.set()
+  worker.join(15)
+
+  matched, unmatched = outcome["result"]
+  problems = [p for sub in matched + unmatched for p in sub.problems]
+  assert len(problems) == 6
+  assert all(p.transcription and p.transcription.startswith("t-") for p in problems)
+  assert active["peak"] >= 2
