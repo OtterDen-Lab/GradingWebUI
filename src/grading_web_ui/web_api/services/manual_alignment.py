@@ -532,49 +532,48 @@ class ManualAlignmentService:
           )
 
       base_width, base_height = page_entries[0]["image"].size
-      offsets = []
-      ref_anchor = None
-      if any(entry["anchor"] for entry in page_entries):
-        anchors = [entry["anchor"] for entry in page_entries if entry["anchor"]]
-        ref_anchor = max(anchors)
+      anchor_sizes = [entry["anchor_size"] for entry in page_entries
+                      if entry["anchor"] and entry["anchor_size"]]
+      cap = max(anchor_sizes) if anchor_sizes else None
+      ref_anchor = self._median_anchor(page_entries)
+      if ref_anchor is not None and cap is not None:
+        # Drop individual anchors that land implausibly far from the rest (a
+        # misread or a different code) instead of abandoning the whole page.
+        for entry in page_entries:
+          anchor = entry["anchor"]
+          if anchor and (abs(ref_anchor[0] - anchor[0]) > cap or
+                         abs(ref_anchor[1] - anchor[1]) > cap):
+            log.info(
+              "Alignment page %s pdf %s: ignoring outlier anchor %s (median %s, cap %.1f)",
+              page_num + 1, entry["pdf_path"].name, anchor, ref_anchor, cap)
+            entry["anchor"] = None
+        ref_anchor = self._median_anchor(page_entries)
+
+      if ref_anchor is not None:
+        # Shift each exam onto the median anchor. Exams without a usable anchor
+        # stay put, which is the middle of the pack rather than an extreme:
+        # unaligned scans are already close to registered.
         shifts = []
         for entry in page_entries:
           if entry["anchor"]:
-            dy = ref_anchor[0] - entry["anchor"][0]
-            dx = ref_anchor[1] - entry["anchor"][1]
+            shifts.append((ref_anchor[1] - entry["anchor"][1],
+                           ref_anchor[0] - entry["anchor"][0]))
           else:
-            dy = 0
-            dx = 0
-          shifts.append((dx, dy))
+            shifts.append((0, 0))
+        min_dx = min(dx for dx, _ in shifts)
+        min_dy = min(dy for _, dy in shifts)
+        max_dx = max(dx for dx, _ in shifts)
+        max_dy = max(dy for _, dy in shifts)
 
-        anchor_sizes = [entry["anchor_size"] for entry in page_entries
-                        if entry["anchor_size"]]
-        cap = max(anchor_sizes) if anchor_sizes else None
-        if cap is not None:
-          too_large = any(
-            abs(dx) > cap or abs(dy) > cap for dx, dy in shifts)
-          if too_large:
-            log.info(
-              f"Skipping alignment on page {page_num + 1}: shift exceeds cap"
-            )
-            offsets = [(0, 0) for _ in page_entries]
-            output_size = (base_width, base_height)
-            shifts = None
-        if shifts is not None:
-          min_dx = min(dx for dx, _ in shifts)
-          min_dy = min(dy for _, dy in shifts)
-          max_dx = max(dx for dx, _ in shifts)
-          max_dy = max(dy for _, dy in shifts)
+        output_width = int(math.ceil(base_width + (max_dx - min_dx)))
+        output_height = int(math.ceil(base_height + (max_dy - min_dy)))
+        output_size = (max(output_width, base_width),
+                       max(output_height, base_height))
 
-          output_width = int(math.ceil(base_width + (max_dx - min_dx)))
-          output_height = int(math.ceil(base_height + (max_dy - min_dy)))
-          output_size = (max(output_width, base_width),
-                         max(output_height, base_height))
-
-          offsets = [
-            (int(math.floor(dx - min_dx)), int(math.floor(dy - min_dy)))
-            for dx, dy in shifts
-          ]
+        offsets = [
+          (int(math.floor(dx - min_dx)), int(math.floor(dy - min_dy)))
+          for dx, dy in shifts
+        ]
       else:
         output_size = (base_width, base_height)
         offsets = [(0, 0) for _ in page_entries]
@@ -663,6 +662,16 @@ class ManualAlignmentService:
 
     log.info(f"Created {len(composites)} composite images")
     return composites, dimensions, transforms_by_file
+
+  @staticmethod
+  def _median_anchor(page_entries: List[Dict]) -> Optional[tuple]:
+    """Component-wise median of the page's usable (y, x) anchors."""
+    anchors = [entry["anchor"] for entry in page_entries if entry["anchor"]]
+    if not anchors:
+      return None
+    ys = sorted(a[0] for a in anchors)
+    xs = sorted(a[1] for a in anchors)
+    return (ys[len(ys) // 2], xs[len(xs) // 2])
 
   def _get_target_dimensions(
       self, input_files: List[Path]) -> Optional[tuple[int, int]]:
